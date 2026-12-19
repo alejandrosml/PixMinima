@@ -431,6 +431,11 @@ impl Desktop {
                     "Lossless · Fast",
                     "Sin pérdida · Rápida",
                 ),
+                Effort::Balanced => self.lang.pick(
+                    "Sans perte · équilibrée",
+                    "Lossless · Balanced",
+                    "Sin pérdida · Equilibrada",
+                ),
                 Effort::Thorough => self.lang.pick(
                     "Sans perte · approfondie",
                     "Lossless · Thorough",
@@ -448,6 +453,11 @@ impl Desktop {
                 "Compression rapide",
                 "Fast compression",
                 "Compresión rápida",
+            ),
+            Effort::Balanced => self.lang.pick(
+                "Compression équilibrée",
+                "Balanced compression",
+                "Compresión equilibrada",
             ),
             Effort::Thorough => self.lang.pick(
                 "Compression approfondie",
@@ -817,12 +827,14 @@ impl Desktop {
                     ui.horizontal_wrapped(|ui| {
                         for (effort,label) in [
                             (Effort::Standard,l.pick("Rapide","Fast","Rápida")),
+                            (Effort::Balanced,l.pick("Équilibrée","Balanced","Equilibrada")),
                             (Effort::Thorough,l.pick("Approfondie","Thorough","Exhaustiva")),
                             (Effort::Maximum,l.pick("Maximum","Maximum","Máxima")),
                         ] { ui.selectable_value(&mut self.effort,effort,label); }
                     });
                     let cost=match self.effort {
                         Effort::Standard=>l.pick("Essaie un nombre limité de stratégies pour réduire le temps de traitement.","Tests fewer strategies to shorten processing time.","Prueba menos estrategias para reducir el tiempo de procesamiento."),
+                        Effort::Balanced=>l.pick("Compare les filtres PNG et essaie le JPEG progressif. Les autres formats utilisent le mode rapide.","Compares PNG filters and tries progressive JPEG. Other formats use Fast.","Compara filtros PNG y prueba JPEG progresivo. Los demás formatos usan el modo rápido."),
                         Effort::Thorough=>l.pick("Essaie davantage de stratégies sans perte.","Tests more lossless compression strategies.","Prueba más estrategias de compresión sin pérdida."),
                         Effort::Maximum=>l.pick("Essaie davantage de réglages pour les PNG et les JPEG. C’est le niveau le plus lent.","Tests more settings for PNG and JPEG images. This is the slowest level.","Prueba más ajustes para imágenes PNG y JPEG. Es el nivel más lento."),
                     };

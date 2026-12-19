@@ -2,7 +2,7 @@
 //! can be preserved exactly. Unsupported metadata always keeps the source layout.
 use std::collections::HashMap;
 
-use super::{inflate, search};
+use super::{Search, inflate, search, trials};
 use crate::filters::{Samples, Strategy, sample};
 use crate::format::{Header, Image, MAGIC, write_chunk};
 use miniz_oxide::deflate::compress_to_vec_zlib;
@@ -470,14 +470,15 @@ fn estimate(image: &Image<'_>, src: &Layout, original: &Samples, layout: Layout)
 pub(crate) fn candidate(
     image: &Image<'_>,
     original: &Samples,
-    thorough: bool,
+    level: Search,
+    workers: &trials::Workers<'_>,
 ) -> Result<Option<Vec<u8>>, String> {
     if !eligible(image) {
         return Ok(None);
     }
     let src = source_layout(image)?;
     let layouts = layouts(&src, original);
-    let spatial = if thorough {
+    let spatial = if level != Search::Fast {
         layouts
             .iter()
             .find(|layout| layout.h.color == 3)
@@ -510,7 +511,7 @@ pub(crate) fn candidate(
         ..
     } in [standard, extra].into_iter().flatten()
     {
-        let stream = search(&compressed, &raw, &trial, thorough, None, None)?;
+        let stream = search(&compressed, &raw, &trial, level, None, None, workers)?.stream;
         let file = rebuild(image, &layout, &stream);
         if result.as_ref().is_some_and(|b| b.len() <= file.len()) {
             continue;
@@ -567,7 +568,16 @@ pub(super) fn indexed_candidate(
     };
     let raw = samples.filtered(Strategy::Fixed(0));
     let compressed = compress_to_vec_zlib(&raw, 8);
-    let selected = search(&compressed, &raw, &samples, thorough, None, None)?;
+    let selected = search(
+        &compressed,
+        &raw,
+        &samples,
+        Search::from_thorough(thorough),
+        None,
+        None,
+        &trials::serial,
+    )?
+    .stream;
     let layout = Layout {
         h,
         key: None,

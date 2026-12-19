@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 BACKENDS = [
     "pixminima",
     "pixminima-default",
+    "pixminima-balanced",
     "pixminima-maximum",
     "chisel",
     "chisel-high",
@@ -31,6 +32,7 @@ BACKENDS = [
 PIXMINIMA_FLAGS = {
     "pixminima": ["--thorough"],
     "pixminima-default": [],
+    "pixminima-balanced": ["--balanced"],
     "pixminima-maximum": ["--maximum"],
 }
 
@@ -271,7 +273,7 @@ def main():
             "architecture": platform.machine(),
             "cpus": os.cpu_count(),
             "seed": args.seed,
-            "pixminima_mode": "default, --thorough, or --maximum; default compute policy",
+            "pixminima_mode": "default, --balanced, --thorough, or --maximum; default compute policy",
             "chisel_mode": "--verify-checksums; default threads; default or 100/50 Zopfli iterations",
             "imageoptim_app_mode": "installed synchronous app; factory defaults; operating-system preferences blocked",
             "imageoptim_engines_mode": "bundled oxipng max/Zopfli, zopflipng or JPEG/GIF tools; per-file verified best",

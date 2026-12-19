@@ -799,6 +799,7 @@ impl eframe::App for Desktop {
             "effort",
             match self.effort {
                 Effort::Standard => "standard",
+                Effort::Balanced => "balanced",
                 Effort::Thorough => "thorough",
                 Effort::Maximum => "maximum",
             }
@@ -811,6 +812,7 @@ fn stored_effort(effort: Option<&str>, old_thorough: Option<&str>) -> Effort {
     match effort {
         Some("standard") => Effort::Standard,
         Some("maximum") => Effort::Maximum,
+        Some("balanced") => Effort::Balanced,
         Some("thorough") => Effort::Thorough,
         _ if old_thorough == Some("false") => Effort::Standard,
         _ if old_thorough == Some("true") => Effort::Thorough,
@@ -899,6 +901,10 @@ mod gui_tests {
     #[test]
     fn old_profile_settings_migrate_and_explicit_effort_takes_precedence() {
         assert_eq!(stored_effort(None, None), Effort::Maximum);
+        assert_eq!(
+            stored_effort(Some("balanced"), Some("true")),
+            Effort::Balanced
+        );
         assert_eq!(stored_effort(None, Some("true")), Effort::Thorough);
         assert_eq!(stored_effort(None, Some("false")), Effort::Standard);
         assert_eq!(
@@ -1145,6 +1151,9 @@ mod gui_tests {
             .get_by_role_and_label(egui::Role::Button, "Settings…")
             .click();
         window.run_steps(3);
+        window.get_by_label("Balanced").click();
+        window.run_steps(2);
+        assert_eq!(window.state().effort, Effort::Balanced);
         window.get_by_label("Maximum").click();
         window.run_steps(2);
         assert_eq!(window.state().effort, Effort::Maximum);

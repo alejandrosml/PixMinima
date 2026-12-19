@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use pixminima_core::{
-    ComputeMode, Effort, FileReport, MAX_INPUT_BYTES, OptimizeOptions, collect_files,
-    optimize_file_with_compute, optimize_in_place, optimize_with_report, restore_original,
+    ComputeMode, Effort, FileReport, MAX_INPUT_BYTES, OptimizeOptions, Optimizer, collect_files,
+    restore_original,
 };
 use std::collections::HashMap;
 use std::env;
@@ -14,16 +14,17 @@ use std::process::ExitCode;
 
 const HELP: &str = "PixMinima — image optimization (lossless by default)
 
-  pixminima [--thorough] [--json] --output FILE IMAGE
-  pixminima [--thorough] [--json] --output-dir DIR FILE_OR_FOLDER ...
-  pixminima [--thorough] [--json] --measure FILE_OR_FOLDER ...
-  pixminima [--thorough] [--json] --in-place FILE_OR_FOLDER ...
-  pixminima [--maximum] --overwrite FILE_OR_FOLDER ...
+  pixminima [--balanced | --thorough | --maximum] [--json] --output FILE IMAGE
+  pixminima [--balanced | --thorough | --maximum] [--json] --output-dir DIR FILE_OR_FOLDER ...
+  pixminima [--balanced | --thorough | --maximum] [--json] --measure FILE_OR_FOLDER ...
+  pixminima [--balanced | --thorough | --maximum] [--json] --in-place FILE_OR_FOLDER ...
+  pixminima [--balanced | --thorough | --maximum] [--json] --overwrite FILE_OR_FOLDER ...
   pixminima --restore FILE ...
   pixminima archive-jpeg SOURCE.jpg NEW.jxl       (optional archive-jxl build)
   pixminima restore-jpeg ARCHIVE.jxl NEW.jpg      (optional archive-jxl build)
 
 --measure        Check compression without writing files
+--balanced       Rank PNG filters and try progressive JPEG without a long search
 --thorough       Try additional, slower compression strategies
 --maximum        Search further for the smallest verified result
 --lossy          Allow high-quality lossy compression on supported images
@@ -79,6 +80,7 @@ fn parse(mut iter: impl Iterator<Item = OsString>) -> Result<Option<Args>, Strin
             }
             Some("--json") => json = true,
             Some("--lossy") => options.lossy = true,
+            Some("--balanced") => options.effort = Effort::Balanced,
             Some("--thorough") => options.effort = Effort::Thorough,
             Some("--maximum" | "--max") => options.effort = Effort::Maximum,
             Some("--compute") => {
@@ -223,7 +225,8 @@ fn execute(args: Args) -> Result<bool, String> {
                 while let Some(job) = queue.next() {
                     let index = job.index();
                     let path = &files[index];
-                    let (destination, result) = process(args, path, roots);
+                    let (destination, result) =
+                        process(args, path, roots, job.optimizer(args.options, args.compute));
                     if send.send((index, destination, result)).is_err() {
                         break;
                     }
@@ -279,7 +282,12 @@ fn execute(args: Args) -> Result<bool, String> {
 }
 
 type Outcome = Result<FileReport, String>;
-fn process(args: &Args, path: &Path, roots: &[PathBuf]) -> (Option<PathBuf>, Outcome) {
+fn process(
+    args: &Args,
+    path: &Path,
+    roots: &[PathBuf],
+    optimizer: Optimizer<'_>,
+) -> (Option<PathBuf>, Outcome) {
     let destination = match &args.output {
         Output::File(p) => Some(p.clone()),
         Output::Directory(p) => Some(p.join(relative_output(path, roots))),
@@ -288,11 +296,11 @@ fn process(args: &Args, path: &Path, roots: &[PathBuf]) -> (Option<PathBuf>, Out
         Output::Restore => unreachable!(),
     };
     let result = if matches!(args.output, Output::Overwrite) {
-        pixminima_core::replace_verified(path, &args.options, args.compute)
+        optimizer.replace_verified(path)
     } else if matches!(args.output, Output::InPlace) {
-        optimize_in_place(path, &args.options, args.compute)
+        optimizer.optimize_in_place(path)
     } else if let Some(out) = &destination {
-        optimize_file_with_compute(path, out, &args.options, args.compute)
+        optimizer.optimize_file(path, out)
     } else {
         (|| {
             let file = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -303,7 +311,7 @@ fn process(args: &Args, path: &Path, roots: &[PathBuf]) -> (Option<PathBuf>, Out
             file.take(MAX_INPUT_BYTES + 1)
                 .read_to_end(&mut buf)
                 .map_err(|e| e.to_string())?;
-            let (report, _) = optimize_with_report(&buf, &args.options, args.compute)?;
+            let (report, _) = optimizer.optimize_with_report(&buf)?;
             Ok(report)
         })()
     };

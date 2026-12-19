@@ -14,6 +14,7 @@ struct Profile {
     wins: u8,
     testing: bool,
     enabled: bool,
+    mismatch: bool,
 }
 static HISTORY: Mutex<[Profile; BUCKETS]> = Mutex::new(
     [Profile {
@@ -22,6 +23,7 @@ static HISTORY: Mutex<[Profile; BUCKETS]> = Mutex::new(
         wins: 0,
         testing: false,
         enabled: false,
+        mismatch: false,
     }; BUCKETS],
 );
 
@@ -47,10 +49,17 @@ enum Route {
     Measure,
 }
 
+#[derive(Clone, Copy)]
+enum Sample {
+    Faster,
+    SlowerOrUnavailable,
+    Mismatch,
+}
+
 impl Profile {
     fn route(&mut self) -> Route {
         self.visits = self.visits.saturating_add(1);
-        if self.testing || self.visits < 3 {
+        if self.mismatch || self.testing || self.visits < 3 {
             return Route::Cpu;
         }
         if self.samples < 3 || self.visits.is_multiple_of(96) {
@@ -67,10 +76,17 @@ impl Profile {
             Route::Cpu
         }
     }
-    fn record(&mut self, faster: bool) {
+    fn record(&mut self, sample: Sample) {
         self.testing = false;
+        // A disagreement is a correctness failure. Two fast samples must
+        // never outvote it, even when recalibrating an enabled bucket.
+        if matches!(sample, Sample::Mismatch) {
+            self.mismatch = true;
+            self.enabled = false;
+            return;
+        }
         self.samples += 1;
-        self.wins += u8::from(faster);
+        self.wins += u8::from(matches!(sample, Sample::Faster));
         if self.samples == 3 {
             self.enabled = self.wins >= 2;
         }
@@ -100,11 +116,13 @@ pub(super) fn choose(data: &[u8], w: usize, h: usize) -> Vec<u8> {
             let start = Instant::now();
             let cpu = host();
             let cpu_time = start.elapsed();
-            let win = gpu.as_ref().is_some_and(|(rows, time)| {
-                *rows == cpu && time.as_nanos() * 5 < cpu_time.as_nanos() * 4
-            });
+            let sample = match gpu {
+                Some((rows, _)) if rows != cpu => Sample::Mismatch,
+                Some((_, time)) if time.as_nanos() * 5 < cpu_time.as_nanos() * 4 => Sample::Faster,
+                _ => Sample::SlowerOrUnavailable,
+            };
             if let Ok(mut state) = HISTORY.lock() {
-                state[class].record(win);
+                state[class].record(sample);
             }
             cpu
         }
@@ -122,19 +140,37 @@ mod tests {
         for outcome in [Route::Cpu, Route::Cpu, Route::Measure, Route::Cpu] {
             assert_eq!(profile.route(), outcome);
         }
-        profile.record(true);
+        profile.record(Sample::Faster);
         assert_eq!(profile.route(), Route::Measure);
-        profile.record(false);
+        profile.record(Sample::SlowerOrUnavailable);
         assert_eq!(profile.route(), Route::Measure);
-        profile.record(true);
+        profile.record(Sample::Faster);
         assert_eq!(profile.route(), Route::Metal);
         profile.visits = 95;
         assert_eq!(profile.route(), Route::Measure);
-        profile.record(false);
+        profile.record(Sample::SlowerOrUnavailable);
         assert_eq!(profile.route(), Route::Measure);
-        profile.record(true);
+        profile.record(Sample::Faster);
         assert_eq!(profile.route(), Route::Measure);
-        profile.record(false);
+        profile.record(Sample::SlowerOrUnavailable);
         assert_eq!(profile.route(), Route::Cpu);
+    }
+
+    #[test]
+    fn scoring_mismatch_disables_the_bucket_even_after_two_wins() {
+        let mut profile = Profile {
+            visits: 95,
+            samples: 3,
+            wins: 3,
+            enabled: true,
+            ..Profile::default()
+        };
+        for sample in [Sample::Faster, Sample::Faster, Sample::Mismatch] {
+            assert_eq!(profile.route(), Route::Measure);
+            profile.record(sample);
+        }
+        for _ in 0..192 {
+            assert_eq!(profile.route(), Route::Cpu);
+        }
     }
 }

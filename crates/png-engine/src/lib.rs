@@ -7,6 +7,7 @@ mod filters;
 mod format;
 mod lossy;
 mod maximum;
+mod trials;
 pub use lossy::optimize_lossy;
 mod reduce;
 
@@ -166,23 +167,45 @@ struct FilterTrial {
     rows: Option<Vec<u8>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Search {
+    Fast,
+    Balanced,
+    Thorough,
+}
+
+impl Search {
+    fn from_thorough(thorough: bool) -> Self {
+        if thorough { Self::Thorough } else { Self::Fast }
+    }
+}
+
+struct SearchResult {
+    stream: Vec<u8>,
+    ranked: Vec<FilterTrial>,
+}
+
 fn search(
     original: &[u8],
     filtered: &[u8],
     samples: &Samples,
-    thorough: bool,
+    level: Search,
     gpu: Option<&SubFilter<'_>>,
     selector: Option<&RowSelector<'_>>,
-) -> Result<Vec<u8>, String> {
+    workers: &trials::Workers<'_>,
+) -> Result<SearchResult, String> {
+    let thorough = level == Search::Thorough;
     let external = external_sub(samples, gpu);
     let h = samples.header;
     let chosen = selector
         .filter(|_| h.color == 6 && h.depth == 8 && !h.interlaced)
         .and_then(|choose| choose(&samples.bytes, h.width, h.height))
         .and_then(|choices| samples.filtered_choices(&choices));
+    let external_rows = chosen.is_some();
     let min_sum = chosen.unwrap_or_else(|| samples.filtered(Strategy::MinSum));
     let mut strategies = vec![Strategy::Original, Strategy::MinSum, Strategy::Fixed(0)];
-    if thorough {
+    let small_balanced = level == Search::Balanced && filtered.len() <= 4 * 1024 * 1024;
+    if thorough || small_balanced {
         strategies.extend([
             Strategy::Fixed(1),
             Strategy::Fixed(2),
@@ -193,11 +216,15 @@ fn search(
             Strategy::PairEntropy,
             Strategy::ContextEntropy,
         ]);
-        if filtered.len() <= 2 * 1024 * 1024
+        if thorough
+            && filtered.len() <= 2 * 1024 * 1024
             && samples.passes.iter().map(|p| p.rows).sum::<usize>() <= 4096
         {
             strategies.push(Strategy::DeflateEstimate);
         }
+    } else if level == Search::Balanced {
+        // Larger frames get only three extra full-stream passes.
+        strategies.extend([Strategy::Fixed(1), Strategy::Fixed(2), Strategy::Fixed(4)]);
     } else if external.is_some() {
         strategies.push(Strategy::Fixed(1));
     }
@@ -236,7 +263,12 @@ fn search(
         }) {
             continue;
         }
-        let compressed = compress_to_vec_zlib(&trial, if thorough { 9 } else { 6 });
+        let fast_candidate = matches!(
+            s,
+            Strategy::Original | Strategy::MinSum | Strategy::Fixed(0)
+        );
+        let high = thorough || (level == Search::Balanced && !fast_candidate);
+        let compressed = compress_to_vec_zlib(&trial, if high { 9 } else { 6 });
         let size = compressed.len();
         keep_if_verified(&mut best, compressed, filtered, samples);
         ranked.push(FilterTrial {
@@ -245,6 +277,18 @@ fn search(
             signature,
             rows,
         });
+    }
+    // Give the leading Fast layout one higher-effort pass, retaining the
+    // old stream if the second encoder fails to beat it.
+    if small_balanced
+        && let Some(first) = ranked.iter().min_by_key(|trial| trial.size)
+        && matches!(
+            first.strategy,
+            Strategy::Original | Strategy::MinSum | Strategy::Fixed(0)
+        )
+    {
+        let compressed = compress_to_vec_zlib(&candidate(first.strategy), 9);
+        keep_if_verified(&mut best, compressed, filtered, samples);
     }
     if thorough {
         ranked.sort_by_key(|entry| entry.size);
@@ -255,6 +299,7 @@ fn search(
         } else {
             1
         };
+        let mut region = None;
         if !h.interlaced && (16 * 1024..=2 * 1024 * 1024).contains(&filtered.len()) {
             let layouts: Vec<_> = ranked
                 .iter()
@@ -271,12 +316,16 @@ fn search(
                     .get(finalists - 1)
                     .is_none_or(|v| compressed.len() <= v.size);
                 keep_if_verified(&mut best, compressed, filtered, samples);
-                if promising && let Ok(compressed) = compress_zlib_thorough(&raw) {
-                    keep_if_verified(&mut best, compressed, filtered, samples);
+                if promising {
+                    region = Some(raw);
                 }
             }
         }
         let mut regular = 0;
+        let mut jobs = Vec::new();
+        if let Some(raw) = &region {
+            jobs.push(StrategySource::Region(raw));
+        }
         for (
             rank,
             FilterTrial {
@@ -294,20 +343,38 @@ fn search(
                 }
                 regular += 1;
             }
-            let trial = match s {
-                Strategy::Original | Strategy::MinSum | Strategy::Accelerated => candidate(*s),
-                _ => rows
-                    .as_ref()
+            jobs.push(StrategySource::Ranked(*s, rows.as_deref()));
+        }
+        trials::run(&mut best, filtered.len(), workers, jobs.len(), |i, best| {
+            let trial = match jobs[i] {
+                StrategySource::Region(raw) => Cow::Borrowed(raw),
+                StrategySource::Ranked(
+                    s @ (Strategy::Original | Strategy::MinSum | Strategy::Accelerated),
+                    _,
+                ) => candidate(s),
+                StrategySource::Ranked(s, rows) => rows
                     .and_then(|v| samples.filtered_choices(v))
                     .map(Cow::Owned)
-                    .unwrap_or_else(|| candidate(*s)),
+                    .unwrap_or_else(|| candidate(s)),
             };
             if let Ok(compressed) = compress_zlib_thorough(&trial) {
-                keep_if_verified(&mut best, compressed, filtered, samples);
+                keep_if_verified(best, compressed, filtered, samples);
             }
-        }
+        });
     }
-    Ok(best)
+    if external_rows {
+        // A selector can choose any valid layout, not necessarily CPU MinSum.
+        ranked.retain(|entry| entry.strategy != Strategy::MinSum);
+    }
+    Ok(SearchResult {
+        stream: best,
+        ranked,
+    })
+}
+
+enum StrategySource<'a> {
+    Region(&'a [u8]),
+    Ranked(Strategy, Option<&'a [u8]>),
 }
 
 /// Optimize a PNG or APNG and retain the original when every valid candidate is larger.
@@ -321,7 +388,15 @@ pub fn optimize_with_sub(
     thorough: bool,
     gpu: Option<&SubFilter<'_>>,
 ) -> Result<Vec<u8>, String> {
-    optimize_impl(input, thorough, gpu, None, true)
+    optimize_impl(
+        input,
+        Search::from_thorough(thorough),
+        gpu,
+        None,
+        true,
+        &trials::serial,
+        None,
+    )
 }
 
 /// As `optimize`, using an optional accelerator for per-row MinSum filter selection.
@@ -331,13 +406,59 @@ pub fn optimize_with_rows(
     thorough: bool,
     selector: Option<&RowSelector<'_>>,
 ) -> Result<Vec<u8>, String> {
-    optimize_impl(input, thorough, None, selector, true)
+    optimize_with_rows_and_workers(input, thorough, selector, &trials::serial)
+}
+
+/// Like [`optimize_with_rows`], with a caller-provided budget for the independent
+/// DEFLATE searches. Before each parallel phase, the calling thread supplies the
+/// useful worker limit (including itself) and the filtered raster size in bytes.
+/// Return the granted worker count, including the caller. Zero means serial.
+pub fn optimize_with_rows_and_workers(
+    input: &[u8],
+    thorough: bool,
+    selector: Option<&RowSelector<'_>>,
+    workers: &dyn Fn(usize, usize) -> usize,
+) -> Result<Vec<u8>, String> {
+    optimize_impl(
+        input,
+        Search::from_thorough(thorough),
+        None,
+        selector,
+        true,
+        workers,
+        None,
+    )
+}
+
+/// Compare additional reversible PNG filters without running iterative
+/// Zopfli searches. Accept only candidates that pass the normal checks.
+pub fn optimize_balanced_with_rows(
+    input: &[u8],
+    selector: Option<&RowSelector<'_>>,
+) -> Result<Vec<u8>, String> {
+    optimize_impl(
+        input,
+        Search::Balanced,
+        None,
+        selector,
+        true,
+        &trials::serial,
+        None,
+    )
 }
 
 /// Recompress native frame samples without changing the layout or the 13 IHDR
 /// bytes. This keeps a containing icon's pixel-format directory entry valid.
 pub fn optimize_preserving_header(input: &[u8], thorough: bool) -> Result<Vec<u8>, String> {
-    let output = optimize_impl(input, thorough, None, None, false)?;
+    let output = optimize_impl(
+        input,
+        Search::from_thorough(thorough),
+        None,
+        None,
+        false,
+        &trials::serial,
+        None,
+    )?;
     // IHDR is the validated first chunk and is always exactly 13 bytes long.
     if output.get(16..29) != input.get(16..29) {
         return Ok(input.to_vec());
@@ -351,10 +472,29 @@ pub fn optimize_maximum_with_rows(
     input: &[u8],
     selector: Option<&RowSelector<'_>>,
 ) -> Result<Vec<u8>, String> {
-    let best = optimize_with_rows(input, true, selector)?;
+    optimize_maximum_with_rows_and_workers(input, selector, &trials::serial)
+}
+
+/// Like [`optimize_maximum_with_rows`], with the worker budget described in
+/// [`optimize_with_rows_and_workers`]. The order of ties is independent of it.
+pub fn optimize_maximum_with_rows_and_workers(
+    input: &[u8],
+    selector: Option<&RowSelector<'_>>,
+    workers: &dyn Fn(usize, usize) -> usize,
+) -> Result<Vec<u8>, String> {
+    let mut previous = Vec::new();
+    let best = optimize_impl(
+        input,
+        Search::Thorough,
+        None,
+        selector,
+        true,
+        workers,
+        Some(&mut previous),
+    )?;
     // The baseline has already been fully validated; an optional search that
     // cannot validate its result must never turn that success into an error.
-    Ok(maximum::improve(&best)
+    Ok(maximum::improve(&best, workers, &previous)
         .ok()
         .flatten()
         .filter(|v| v.len() < best.len())
@@ -363,10 +503,12 @@ pub fn optimize_maximum_with_rows(
 
 fn optimize_impl(
     input: &[u8],
-    thorough: bool,
+    level: Search,
     gpu: Option<&SubFilter<'_>>,
     selector: Option<&RowSelector<'_>>,
     allow_layout_reduction: bool,
+    workers: &trials::Workers<'_>,
+    mut previous: Option<&mut Vec<FilterTrial>>,
 ) -> Result<Vec<u8>, String> {
     let image = Image::parse(input)?;
     if image.preserve_entire_file {
@@ -387,16 +529,30 @@ fn optimize_impl(
         }
         let raw = inflate(&original, stream.header.passes()?.1)?;
         let samples = Samples::decode(stream.header, &raw, image.palette)?;
-        let best = search(&original, &raw, &samples, thorough, gpu, selector)?;
+        let SearchResult {
+            stream: best,
+            ranked,
+        } = search(&original, &raw, &samples, level, gpu, selector, workers)?;
+        if image.streams.len() == 1
+            && let Some(cache) = previous.as_deref_mut()
+        {
+            *cache = ranked;
+        }
         if allow_layout_reduction && image.streams.len() == 1 {
             // Failure to validate an optional layout only disqualifies that candidate.
             // Input validation happened above, and native candidates remain available.
-            reduced = reduce::candidate(&image, &samples, thorough).ok().flatten();
+            reduced = reduce::candidate(&image, &samples, level, workers)
+                .ok()
+                .flatten();
         }
         streams.push(best);
     }
     let mut output = image.rebuild(&streams, input.len());
     if let Some(candidate) = reduced.filter(|c| c.len() < output.len()) {
+        // The layout can change even when IHDR is identical (palette reorder).
+        if let Some(cache) = previous {
+            cache.clear();
+        }
         output = candidate;
     }
     Ok(if output.len() < input.len() {

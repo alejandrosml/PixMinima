@@ -10,7 +10,7 @@ PixMinima is a free, local image optimizer for Apple silicon Macs running macOS 
 
 Open the disk image and drag **PixMinima** into **Applications**. Open files with **⌘O** or drag them from Finder. **⌘↩** starts the batch. The default replaces the selected originals without keeping backups. Settings also offer separate copies or replacement with a restorable backup. The backup option keeps the originals in a hidden `.pixminima-originals` directory next to the images. A restore checks for edits before replacing an optimized file.
 
-The app follows the system language. Choose English, French or Spanish in Settings to override it. The website follows browser language preferences and supports 13 languages and regional variants. The app starts at **Maximum** effort. Its three compression levels control how long the encoder searches. **Maximum** includes the thorough search and tries extra PNG and JPEG encodings. A file that already compresses well may finish with 0% saved.
+The app follows the system language. Choose English, French or Spanish in Settings to override it. The website follows browser language preferences and supports 13 languages and regional variants. The app starts at **Maximum** effort. Its four compression levels control how long the encoder searches. **Balanced** compares PNG filters without iterative Zopfli searches, tries progressive JPEG and uses Fast for other formats. **Maximum** includes the thorough search and tries extra PNG and JPEG encodings. A file that already compresses well may finish with 0% saved.
 
 **Allow lossy compression** is off by default. Turn it on to try palette or precision reduction on eligible PNG, JPEG, GIF and WebP files. The result must pass format-specific quality checks and be smaller than the best lossless result found. Replacing an original without a backup is permanent. [Methods and limits](docs/formats.md#optional-lossy-compression)
 
@@ -20,7 +20,9 @@ On macOS, PixMinima automatically checks for stable releases. Settings let you c
 
 The engine handles PNG and APNG, JPEG, GIF, WebP, TIFF, BMP, Photoshop composites, OpenEXR, icon families, vector and layered-image containers, and several additional raster formats. It retains supported metadata, color profiles, animation controls and fully transparent pixel colors. HEIC, HEIF, AVIF and JPEG XL have container optimizations that retain the encoded image stream. The standard build accepts individual files up to 256 MiB. [Format-by-format details](docs/formats.md)
 
-Batches use parallel CPU workers. On a compatible Mac, automatic mode measures whether Metal accelerates PNG row-filter selection on the images arriving in that session. File I/O, other codecs and the DEFLATE search still use the CPU. [M1 Max measurements](bench/metal/) · [Comparative methods and raw data](bench/)
+Batches use parallel CPU workers. Once the file queue empties, **Thorough** and **Maximum** can use spare cores within the batch memory budget for independent PNG encoding trials. On a compatible Mac, automatic mode measures whether Metal accelerates PNG row-filter selection on the images arriving in that session. File I/O, other codecs and the DEFLATE search still use the CPU. [M1 Max measurements](bench/metal/) · [Comparative methods and raw data](bench/)
+
+The [Verus proof](verification/) verifies the scores and filter choice for one RGBA8 PNG row on the CPU. Run it with `scripts/verify-verus.sh`. Verus is optional for building the app. [Performance results and further work in French](bench/performance.fr.md)
 
 ## Build and command line
 
@@ -36,6 +38,7 @@ cargo run --release --locked -p pixminima-desktop
 The distribution includes its CLI inside `PixMinima.app/Contents/Helpers/pixminima`. A bare command-line invocation measures potential savings. Choose a write mode explicitly in scripts.
 
 ```sh
+pixminima --measure --balanced photo.png
 pixminima --measure --maximum photo.png
 pixminima --thorough --output-dir smaller images/
 pixminima --overwrite images/

@@ -1,4 +1,4 @@
-use super::{ComputeMode, FileReport, MAX_INPUT_BYTES, OptimizeOptions, optimize_with_report};
+use super::{ComputeMode, FileReport, MAX_INPUT_BYTES, OptimizeOptions, Optimizer};
 use sha2_const_stable::Sha256;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
@@ -313,12 +313,16 @@ pub fn replace_verified(
     opts: &OptimizeOptions,
     mode: ComputeMode,
 ) -> Result<FileReport, String> {
+    Optimizer::single(opts, mode).replace_verified(input)
+}
+
+pub(crate) fn replace_with(input: &Path, optimizer: &Optimizer<'_>) -> Result<FileReport, String> {
     if folder(input)?.exists() {
         return Err("An earlier backup already exists for this file".into());
     }
     let _guard = lock_input(input)?;
     let before = read_regular(input)?;
-    let (report, after) = optimize_with_report(&before, opts, mode)?;
+    let (report, after) = optimizer.optimize_with_report(&before)?;
     if after.len() < before.len() {
         let candidate = stage_replacement(input, &after)?;
         if read_regular(input)? != before {
@@ -356,13 +360,17 @@ pub fn optimize_in_place(
     opts: &OptimizeOptions,
     mode: ComputeMode,
 ) -> Result<FileReport, String> {
+    Optimizer::single(opts, mode).optimize_in_place(input)
+}
+
+pub(crate) fn backup_with(input: &Path, optimizer: &Optimizer<'_>) -> Result<FileReport, String> {
     let saved = folder(input)?;
     if saved.try_exists().map_err(system_error)? {
         return Err("An earlier backup already exists for this file".into());
     }
     let _guard = lock_input(input)?;
     let before = read_regular(input)?;
-    let (report, after) = optimize_with_report(&before, opts, mode)?;
+    let (report, after) = optimizer.optimize_with_report(&before)?;
     if before.len() <= after.len() {
         return Ok(report);
     }

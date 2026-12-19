@@ -1,6 +1,5 @@
 use pixminima_core::{
     BatchQueue, ComputeMode, Effort, FileReport, OptimizeOptions, collect_files_with_filter,
-    optimize_file_with_compute,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -349,16 +348,15 @@ pub fn process(
                         effort: options.effort,
                         lossy: options.lossy,
                     };
+                    let optimizer = lease.optimizer(profile, options.compute);
                     let result = match options.task {
                         Task::Optimize if options.mode == WriteMode::Overwrite => {
-                            pixminima_core::replace_verified(source, &profile, options.compute)
+                            optimizer.replace_verified(source)
                         }
                         Task::Optimize if options.mode == WriteMode::Backup => {
-                            pixminima_core::optimize_in_place(source, &profile, options.compute)
+                            optimizer.optimize_in_place(source)
                         }
-                        Task::Optimize => {
-                            optimize_file_with_compute(source, dest, &profile, options.compute)
-                        }
+                        Task::Optimize => optimizer.optimize_file(source, dest),
                         #[cfg(feature = "archive-jxl")]
                         Task::Archive => pixminima_core::convert_jpeg_archive(
                             source,

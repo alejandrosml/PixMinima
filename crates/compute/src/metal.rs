@@ -69,7 +69,11 @@ impl Metal {
             buffers: None,
         })
     }
-    fn buffers(&self, bytes: usize, rows: usize) -> Buffers {
+    fn buffers(&mut self, bytes: usize, words: usize) -> Buffers {
+        let input_size = bytes as u64;
+        let output_size = (words * 4) as u64;
+        // A taller, narrower image may need more results but fewer pixels.
+        // Keep the large mapped upload buffer when only the output grows.
         let make = |label, size, usage, mapped_at_creation| {
             self.device.create_buffer(&BufferDescriptor {
                 label: Some(label),
@@ -78,24 +82,43 @@ impl Metal {
                 mapped_at_creation,
             })
         };
-        let pixels = make(
-            "RGBA8 pixels",
-            bytes as u64,
-            Usage::STORAGE | Usage::MAP_WRITE,
-            true,
-        );
-        let selected = make(
-            "PNG row choices",
-            (rows * 4) as u64,
-            Usage::STORAGE | Usage::MAP_READ,
-            false,
-        );
-        let dimensions = make(
-            "Image dimensions",
-            16,
-            Usage::UNIFORM | Usage::COPY_DST,
-            false,
-        );
+        let (pixels, selected, dimensions) = if let Some(b) = self.buffers.take() {
+            if b.pixels.size() >= input_size && b.selected.size() >= output_size {
+                return b;
+            }
+            (Some(b.pixels), Some(b.selected), b.dimensions)
+        } else {
+            (
+                None,
+                None,
+                make(
+                    "Image dimensions",
+                    16,
+                    Usage::UNIFORM | Usage::COPY_DST,
+                    false,
+                ),
+            )
+        };
+        let pixels = pixels
+            .filter(|b| b.size() >= input_size)
+            .unwrap_or_else(|| {
+                make(
+                    "RGBA8 pixels",
+                    input_size,
+                    Usage::STORAGE | Usage::MAP_WRITE,
+                    true,
+                )
+            });
+        let selected = selected
+            .filter(|b| b.size() >= output_size)
+            .unwrap_or_else(|| {
+                make(
+                    "PNG row choices",
+                    output_size,
+                    Usage::STORAGE | Usage::MAP_READ,
+                    false,
+                )
+            });
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -123,29 +146,19 @@ impl Metal {
         }
     }
     fn rows(&mut self, input: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+        let rows_per_group = if width >= 2048 && height <= 512 { 1 } else { 4 };
+        let groups = height.div_ceil(rows_per_group);
         let limits = self.device.limits();
         if input.is_empty()
             || input.len() > limits.max_storage_buffer_binding_size as usize
             || width > 32_768
-            || height > limits.max_compute_workgroups_per_dimension as usize
+            || groups > limits.max_compute_workgroups_per_dimension as usize
         {
             return None;
         }
         // Keep shared GPU storage mapped for the next upload, and reuse the same
         // bind group. Both remaps finish in a single device wait below.
-        let (capacity, rows) = self.buffers.as_ref().map_or((input.len(), height), |b| {
-            (
-                input.len().max(b.pixels.size() as usize),
-                height.max(b.selected.size() as usize / 4),
-            )
-        });
-        let mut buffers = self
-            .buffers
-            .take()
-            .filter(|b| {
-                b.pixels.size() >= input.len() as u64 && b.selected.size() >= (height * 4) as u64
-            })
-            .unwrap_or_else(|| self.buffers(capacity, rows));
+        let mut buffers = self.buffers(input.len(), groups);
         buffers
             .pixels
             .get_mapped_range_mut(..input.len() as u64)
@@ -156,6 +169,7 @@ impl Metal {
             let mut dims = [0; 16];
             dims[..4].copy_from_slice(&(width as u32).to_le_bytes());
             dims[4..8].copy_from_slice(&(height as u32).to_le_bytes());
+            dims[8..12].copy_from_slice(&(rows_per_group as u32).to_le_bytes());
             self.queue.write_buffer(&buffers.dimensions, 0, &dims);
             buffers.shape = Some((width, height));
         }
@@ -164,7 +178,7 @@ impl Metal {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &buffers.bindings, &[]);
-            pass.dispatch_workgroups(height as u32, 1, 1);
+            pass.dispatch_workgroups(groups as u32, 1, 1);
         }
         let submission = self.queue.submit([enc.finish()]);
         let (tx, rx) = mpsc::sync_channel(2);
@@ -174,7 +188,7 @@ impl Metal {
             .map_async(wgpu::MapMode::Write, .., move |m| {
                 let _ = upload_ready.send(m);
             });
-        let result_size = (height * 4) as u64;
+        let result_size = (groups * 4) as u64;
         buffers
             .selected
             .map_async(wgpu::MapMode::Read, ..result_size, move |m| {
@@ -190,19 +204,17 @@ impl Metal {
             rx.try_recv().ok()?.ok()?;
         }
         let mapped = buffers.selected.get_mapped_range(..result_size).ok()?;
-        let rows: Option<Vec<u8>> = mapped
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|v| {
-                let kind = u32::from_le_bytes(*v);
-                (kind < 5).then_some(kind as u8)
-            })
-            .collect();
+        // Metal stores each word little-endian. Skip padding bytes, including
+        // the unused rows of the final workgroup.
+        let rows = if rows_per_group == 4 {
+            mapped[..height].to_vec()
+        } else {
+            mapped.iter().step_by(4).copied().collect()
+        };
         drop(mapped);
         buffers.selected.unmap();
         self.buffers = Some(buffers);
-        rows
+        rows.iter().all(|&id| id < 5).then_some(rows)
     }
 }
 

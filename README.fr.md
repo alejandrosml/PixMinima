@@ -10,7 +10,7 @@ PixMinima est un logiciel libre de compression d’images pour les Mac Apple Sil
 
 Ouvre l’image disque et glisse **PixMinima** dans **Applications**. Tu peux déposer des fichiers depuis le Finder ou les choisir avec **⌘O**. **⌘↩** lance le traitement. Par défaut, l’application remplace les originaux sans créer de sauvegarde. Dans les réglages, tu peux aussi choisir de créer des copies ou de conserver une sauvegarde avant le remplacement. Dans ce dernier cas, les originaux sont rangés à côté des images, dans le dossier masqué `.pixminima-originals`. La restauration protège les fichiers que tu as retouchés depuis.
 
-La fenêtre s’affiche dans la langue du système. Tu peux choisir le français, l’anglais ou l’espagnol dans les réglages. Le site propose 13 langues et variantes et suit les préférences du navigateur. Au premier lancement, le niveau **Maximum** est sélectionné. Trois niveaux règlent le temps consacré à la recherche. **Maximum** reprend les essais du mode approfondi et explore davantage d’encodages PNG et JPEG. Si aucun essai ne fait mieux que l’original, le gain affiché est de 0 %.
+La fenêtre s’affiche dans la langue du système. Tu peux choisir le français, l’anglais ou l’espagnol dans les réglages. Le site propose 13 langues et variantes et suit les préférences du navigateur. Au premier lancement, le niveau **Maximum** est sélectionné. Quatre niveaux règlent le temps consacré à la recherche. **Équilibrée** compare les filtres PNG sans lancer les longues recherches Zopfli et essaie le JPEG progressif. Elle utilise le mode rapide pour les autres formats. **Maximum** reprend les essais du mode approfondi et explore davantage d’encodages PNG et JPEG. Si aucun essai ne fait mieux que l’original, le gain affiché est de 0 %.
 
 La case **Autoriser la compression avec perte** est désactivée par défaut. Si tu l’actives, PixMinima peut aussi essayer une réduction de palette ou de précision sur certains PNG, JPEG, GIF et WebP. Le résultat doit respecter les contrôles de qualité propres au format et peser moins que la meilleure version sans perte disponible. Le remplacement sans sauvegarde est définitif. [Méthodes et limites](docs/formats.md#optional-lossy-compression)
 
@@ -20,7 +20,9 @@ Sur Mac, les mises à jour stables sont recherchées automatiquement. Tu peux r�
 
 PixMinima traite les PNG et APNG, JPEG, GIF, WebP, TIFF et BMP, ainsi que des composites Photoshop, des images OpenEXR, des icônes, des fichiers vectoriels et d’autres formats. Il préserve notamment les profils colorimétriques, les métadonnées prises en charge, les paramètres d’animation et les couleurs sous les pixels transparents. Pour les HEIC, HEIF, AVIF et JPEG XL, il peut alléger le conteneur en gardant intact le flux image. La limite d’entrée est de 256 Mio par fichier. [Détail par format](docs/formats.md)
 
-Le processeur traite plusieurs fichiers en parallèle. Sur un Mac compatible, le mode automatique mesure si Metal accélère le choix des filtres PNG pour les images du lot. Le processeur assure notamment la compression DEFLATE, la lecture et l’écriture. [Mesures sur M1 Max](bench/metal/) · [Protocole et résultats détaillés](bench/)
+Le processeur traite plusieurs fichiers en parallèle. En fin de lot, les modes **Approfondie** et **Maximum** peuvent répartir les essais PNG indépendants entre les cœurs disponibles dans le budget mémoire. Sur un Mac compatible, le mode automatique mesure si Metal accélère le choix des filtres PNG pour les images du lot. Le processeur assure notamment la compression DEFLATE, la lecture et l’écriture. [Mesures sur M1 Max](bench/metal/) · [Protocole et résultats détaillés](bench/)
+
+La [preuve Verus](verification/) vérifie le calcul des scores et le choix du filtre pour une ligne PNG RGBA8 sur le processeur. Elle se lance avec `scripts/verify-verus.sh` et reste facultative pour compiler. [Mesures et pistes d’accélération](bench/performance.fr.md)
 
 ## Compiler et utiliser la ligne de commande
 
@@ -36,6 +38,7 @@ cargo run --release --locked -p pixminima-desktop
 L’application distribuée inclut la commande `PixMinima.app/Contents/Helpers/pixminima`. Appelée seule avec des chemins, elle mesure le gain possible. Pour écrire sur le disque, indique le mode souhaité.
 
 ```sh
+pixminima --measure --balanced photo.png
 pixminima --measure --maximum photo.png
 pixminima --thorough --output-dir copies images/
 pixminima --overwrite images/

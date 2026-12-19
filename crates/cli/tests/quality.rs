@@ -54,3 +54,20 @@ fn enabling_lossy_leaves_lossless_only_formats_on_their_normal_path() {
     assert_eq!(strict, optional);
     assert_eq!(optional["lossy_used"], false);
 }
+
+#[test]
+fn balanced_creates_verified_copies_and_never_enables_lossy_by_itself() {
+    let area = tempfile::tempdir().unwrap();
+    let png = include_bytes!("../../desktop/tests/fixtures/flat.png");
+    for (name, data) in [("sample.png", png.as_slice()), ("sample.jpg", JPEG)] {
+        let path = area.path().join(name);
+        let copy = area.path().join(format!("copy-{name}"));
+        fs::write(&path, data).unwrap();
+        let report = invoke(&path, &["--balanced", "--output", copy.to_str().unwrap()]);
+        assert_eq!(report["lossy_used"], false);
+        assert_eq!(fs::read(path).unwrap(), data);
+        let bytes = fs::read(copy).unwrap();
+        assert_eq!(report["after"].as_u64().unwrap() as usize, bytes.len());
+        assert!(!bytes.is_empty() && bytes.len() <= data.len());
+    }
+}

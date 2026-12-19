@@ -31,6 +31,7 @@ Choose a fresh report directory on each invocation. Existing, hash-matching sour
 | --- | --- |
 | `pixminima` | PixMinima CLI, thorough preset, saving copies |
 | `pixminima-default` | Same binary at its normal preset |
+| `pixminima-balanced` | PixMinima CLI with additional PNG filters and progressive JPEG, saving copies |
 | `pixminima-maximum` | PixMinima CLI with the optional maximum-effort preset |
 | `chisel` | Source-built Chisel with metadata retention and `--verify-checksums`; default Zopfli effort |
 | `chisel-high` | Same binary/checks and 100 regular or 50 large-image Zopfli iterations |

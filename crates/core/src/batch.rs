@@ -4,7 +4,8 @@
 //! Admissions use 16 MiB units and at most eight worker threads. File headers
 //! guide the estimates; memory use can change as the encoders and other apps run.
 //! A job larger than the batch budget runs on its own.
-use super::{Effort, MAX_INPUT_BYTES};
+use super::{ComputeMode, Effort, MAX_INPUT_BYTES, OptimizeOptions, Optimizer};
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
@@ -120,7 +121,7 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
         // comparison. Maximum retains more alternative filter layouts.
         let factor = match effort {
             Effort::Standard => 12,
-            Effort::Thorough => 16,
+            Effort::Balanced | Effort::Thorough => 16,
             Effort::Maximum => 24,
         };
         let frames = png_frames(header);
@@ -195,10 +196,69 @@ fn cost(path: &Path, effort: Effort, budget: u64) -> u64 {
 struct Pending {
     bins: BTreeMap<u64, VecDeque<usize>>,
     available: u64,
+    active_files: usize,
+    helpers: usize,
+}
+
+fn parallelism() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_WORKERS)
+}
+
+// A PNG encoder has one such lease for the duration of a round. Each call
+// happens on the file worker, after its previous scoped helpers have joined.
+// Give priority to queued files. Only lend idle slots at the tail of a batch.
+pub(crate) struct PngWorkers<'a> {
+    queue: Option<&'a BatchQueue>,
+    reserved: Cell<(usize, u64)>,
+}
+
+impl<'a> PngWorkers<'a> {
+    pub fn new(queue: Option<&'a BatchQueue>) -> Self {
+        Self {
+            queue,
+            reserved: Cell::new((0, 0)),
+        }
+    }
+
+    pub fn acquire(&self, wanted: usize, bytes: usize) -> usize {
+        let Some(queue) = self.queue else { return 1 };
+        let mut p = queue.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let (previous, units) = self.reserved.take();
+        p.helpers -= previous;
+        p.available += units;
+        if wanted <= 1 || !p.bins.is_empty() || bytes > 32 << 20 {
+            return 1;
+        }
+        // Per helper: fixed buffers, match cache + LZ tables for a block
+        // of at most 1 MiB, and transient raster and output copies.
+        let raw = bytes as u64;
+        let cost = (16 * MIB + 144 * raw.min(MIB) + 6 * raw).div_ceil(QUANTUM);
+        let free = queue.capacity.saturating_sub(p.active_files + p.helpers);
+        let share = queue.capacity.div_ceil(p.active_files.max(1));
+        let extra = (wanted.min(share) - 1)
+            .min(free)
+            .min((p.available / cost) as usize);
+        let units = extra as u64 * cost;
+        p.helpers += extra;
+        p.available -= units;
+        self.reserved.set((extra, units));
+        1 + extra
+    }
+}
+
+impl Drop for PngWorkers<'_> {
+    fn drop(&mut self) {
+        if self.reserved.get().0 != 0 {
+            self.acquire(1, 0);
+        }
+    }
 }
 
 pub struct BatchQueue {
     jobs: usize,
+    capacity: usize,
     pending: Mutex<Pending>,
     released: Condvar,
 }
@@ -223,16 +283,19 @@ impl BatchQueue {
         }
         Self {
             jobs,
-            pending: Mutex::new(Pending { bins, available }),
+            capacity: parallelism(),
+            pending: Mutex::new(Pending {
+                bins,
+                available,
+                active_files: 0,
+                helpers: 0,
+            }),
             released: Condvar::new(),
         }
     }
 
     pub fn worker_count(&self) -> usize {
-        std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(MAX_WORKERS)
-            .min(self.jobs)
+        self.capacity.min(self.jobs)
     }
 
     /// Acquire the heaviest job that fits in the free workspace estimate.
@@ -248,6 +311,7 @@ impl BatchQueue {
                 if bucket.is_empty() {
                     p.bins.remove(&units);
                 }
+                p.active_files += 1;
                 p.available -= units;
                 return Some(BatchJob {
                     queue: self,
@@ -266,6 +330,15 @@ pub struct BatchJob<'a> {
     units: u64,
 }
 impl BatchJob<'_> {
+    /// Share the batch's memory and CPU budget with this file's PNG searches.
+    pub fn optimizer(&self, options: OptimizeOptions, compute: ComputeMode) -> Optimizer<'_> {
+        Optimizer {
+            options,
+            compute,
+            queue: Some(self.queue),
+        }
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }
@@ -273,6 +346,7 @@ impl BatchJob<'_> {
 impl Drop for BatchJob<'_> {
     fn drop(&mut self) {
         let mut p = self.queue.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.active_files -= 1;
         p.available += self.units;
         self.queue.released.notify_all();
     }
@@ -336,6 +410,40 @@ mod tests {
     }
 
     #[test]
+    fn png_workers_follow_batch_concurrency_memory_and_phase_boundaries() {
+        let queue = BatchQueue {
+            jobs: 2,
+            capacity: 8,
+            pending: Mutex::new(Pending {
+                bins: BTreeMap::from([(1, (0..2).collect())]),
+                available: 100,
+                active_files: 0,
+                helpers: 0,
+            }),
+            released: Condvar::new(),
+        };
+        let first = queue.next().unwrap();
+        let a = PngWorkers::new(Some(first.queue));
+        assert_eq!(a.acquire(8, 1 << 20), 1); // file waiting
+        let second = queue.next().unwrap();
+        let b = PngWorkers::new(Some(second.queue));
+        assert_eq!(a.acquire(8, 1 << 20), 4);
+        assert_eq!(b.acquire(8, 1 << 20), 4);
+        assert_eq!(queue.pending.lock().unwrap().helpers, 6);
+        drop(b);
+        drop(second);
+        assert_eq!(a.acquire(8, 1 << 20), 8);
+        assert_eq!(a.acquire(2, 1 << 20), 2);
+        assert_eq!(a.acquire(8, 33 << 20), 1);
+        assert_eq!(a.acquire(8, 32 << 20), 5); // 22 units per helper
+        drop(a);
+        drop(first);
+        let all = queue.pending.lock().unwrap();
+        assert_eq!((all.available, all.active_files, all.helpers), (100, 0, 0));
+        assert_eq!(PngWorkers::new(None).acquire(8, 4096), 1);
+    }
+
+    #[test]
     fn admitted_jobs_fit_and_each_finishes_once() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let bins = BTreeMap::from([
@@ -347,9 +455,12 @@ mod tests {
         const TOTAL_UNITS: u64 = 8;
         let queue = BatchQueue {
             jobs: 16,
+            capacity: 8,
             pending: Mutex::new(Pending {
                 bins,
                 available: TOTAL_UNITS,
+                active_files: 0,
+                helpers: 0,
             }),
             released: Condvar::new(),
         };

@@ -27,6 +27,8 @@ pub const EXTENSIONS: &[&str] = &[
 pub enum Effort {
     #[default]
     Standard,
+    /// Rank PNG filters without iterative Zopfli. Use progressive JPEG and fast paths elsewhere.
+    Balanced,
     Thorough,
     Maximum,
 }
@@ -47,6 +49,48 @@ pub struct FileReport {
     pub lossy_used: bool,
 }
 
+/// A file operation associated with the lifetime of a batch job. The free
+/// functions below remain single-worker APIs for callers managing their own pool.
+pub struct Optimizer<'a> {
+    options: OptimizeOptions,
+    compute: ComputeMode,
+    queue: Option<&'a BatchQueue>,
+}
+
+impl Optimizer<'_> {
+    fn single(options: &OptimizeOptions, compute: ComputeMode) -> Self {
+        Self {
+            options: *options,
+            compute,
+            queue: None,
+        }
+    }
+
+    pub fn optimize_file(&self, input: &Path, output: &Path) -> Result<FileReport, String> {
+        write_copy(input, output, self)
+    }
+
+    pub fn replace_verified(&self, input: &Path) -> Result<FileReport, String> {
+        recovery::replace_with(input, self)
+    }
+
+    pub fn optimize_in_place(&self, input: &Path) -> Result<FileReport, String> {
+        recovery::backup_with(input, self)
+    }
+
+    pub fn optimize_with_report(&self, input: &[u8]) -> Result<(FileReport, Vec<u8>), String> {
+        let (kind, bytes, lossy_used) =
+            optimize_candidate(input, &self.options, self.compute, self.queue)?;
+        let report = FileReport {
+            before: input.len() as u64,
+            after: bytes.len() as u64,
+            format: kind.into(),
+            lossy_used,
+        };
+        Ok((report, bytes))
+    }
+}
+
 /// Returns the format, verified result, and never a payload larger than the source.
 pub fn optimize_bytes(
     input: &[u8],
@@ -60,7 +104,7 @@ pub fn optimize_bytes_with_compute(
     options: &OptimizeOptions,
     compute: ComputeMode,
 ) -> Result<(&'static str, Vec<u8>), String> {
-    let (kind, bytes, _) = optimize_candidate(input, options, compute)?;
+    let (kind, bytes, _) = optimize_candidate(input, options, compute, None)?;
     Ok((kind, bytes))
 }
 
@@ -70,31 +114,25 @@ pub fn optimize_with_report(
     options: &OptimizeOptions,
     compute: ComputeMode,
 ) -> Result<(FileReport, Vec<u8>), String> {
-    let (kind, bytes, lossy_used) = optimize_candidate(input, options, compute)?;
-    let report = FileReport {
-        before: input.len() as u64,
-        after: bytes.len() as u64,
-        format: kind.into(),
-        lossy_used,
-    };
-    Ok((report, bytes))
+    Optimizer::single(options, compute).optimize_with_report(input)
 }
 
 fn optimize_candidate(
     input: &[u8],
     options: &OptimizeOptions,
     compute: ComputeMode,
+    queue: Option<&BatchQueue>,
 ) -> Result<(&'static str, Vec<u8>, bool), String> {
     if input.len() as u64 > MAX_INPUT_BYTES {
         return Err("File exceeds the 256 MiB input limit".into());
     }
-    let (kind, mut bytes) = optimize_round(input, options.effort, compute)?;
+    let (kind, mut bytes) = optimize_round(input, options.effort, compute, queue)?;
     // Further search can exploit a previously changed palette, scan or strip layout.
     if options.effort == Effort::Maximum
         && bytes.len() < input.len()
         && matches!(kind, "JPEG" | "WebP" | "GIF" | "TIFF")
     {
-        let candidate = optimize_round(&bytes, Effort::Thorough, compute);
+        let candidate = optimize_round(&bytes, Effort::Thorough, compute, queue);
         if let Ok((_, further)) = candidate
             && further.len() < bytes.len()
         {
@@ -104,7 +142,7 @@ fn optimize_candidate(
     if options.lossy {
         // Give each lossy encoder the original samples and metadata. It can
         // decline when its quality or format checks do not hold on this file.
-        let thorough = options.effort != Effort::Standard;
+        let thorough = matches!(options.effort, Effort::Thorough | Effort::Maximum);
         let proposal = match kind {
             "PNG" => pixminima_png::optimize_lossy(input, thorough),
             "JPEG" | "GIF" | "WebP" => pixminima_formats::optimize_lossy(input, thorough),
@@ -116,7 +154,8 @@ fn optimize_candidate(
             // Reuse the full representation search on the already quality-checked
             // candidate. This pass must keep its newly chosen samples unchanged.
             if options.effort == Effort::Maximum
-                && let Ok((_, smaller)) = optimize_round(&candidate, Effort::Maximum, compute)
+                && let Ok((_, smaller)) =
+                    optimize_round(&candidate, Effort::Maximum, compute, queue)
                 && smaller.len() < candidate.len()
             {
                 candidate = smaller;
@@ -133,22 +172,30 @@ fn optimize_round(
     input: &[u8],
     effort: Effort,
     compute: ComputeMode,
+    queue: Option<&BatchQueue>,
 ) -> Result<(&'static str, Vec<u8>), String> {
-    let thorough = effort != Effort::Standard;
+    let thorough = matches!(effort, Effort::Thorough | Effort::Maximum);
     let (kind, bytes) = if input.starts_with(b"\x89PNG\r\n\x1a\n") {
         let select =
             |bytes: &[u8], w: usize, h: usize| pixminima_compute::choose_rows(bytes, w, h, compute);
-        let optimized = if effort == Effort::Maximum {
-            pixminima_png::optimize_maximum_with_rows(input, Some(&select))?
+        let pool = batch::PngWorkers::new(queue);
+        let workers = |count, bytes| pool.acquire(count, bytes);
+        let optimized = if effort == Effort::Balanced {
+            pixminima_png::optimize_balanced_with_rows(input, Some(&select))?
+        } else if effort == Effort::Maximum {
+            pixminima_png::optimize_maximum_with_rows_and_workers(input, Some(&select), &workers)?
         } else {
-            pixminima_png::optimize_with_rows(input, thorough, Some(&select))?
+            pixminima_png::optimize_with_rows_and_workers(input, thorough, Some(&select), &workers)?
         };
         ("PNG", optimized)
     } else if let Some(kind) = pixminima_formats::detect(input) {
         let bytes = if effort == Effort::Maximum {
             pixminima_formats::optimize_maximum(input)?
         } else {
-            pixminima_formats::optimize(input, thorough)?
+            pixminima_formats::optimize(
+                input,
+                thorough || (kind == "JPEG" && effort == Effort::Balanced),
+            )?
         };
         (kind, bytes)
     } else if let Some(kind) = pixminima_extra::detect(input) {
@@ -255,6 +302,14 @@ pub fn optimize_file_with_compute(
     options: &OptimizeOptions,
     compute: ComputeMode,
 ) -> Result<FileReport, String> {
+    Optimizer::single(options, compute).optimize_file(input, output)
+}
+
+fn write_copy(
+    input: &Path,
+    output: &Path,
+    optimizer: &Optimizer<'_>,
+) -> Result<FileReport, String> {
     if input == output {
         return Err("Choose a new output path; the source file is preserved".into());
     }
@@ -274,7 +329,7 @@ pub fn optimize_file_with_compute(
         .take(MAX_INPUT_BYTES + 1)
         .read_to_end(&mut original)
         .map_err(|e| e.to_string())?;
-    let (report, result) = optimize_with_report(&original, options, compute)?;
+    let (report, result) = optimizer.optimize_with_report(&original)?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

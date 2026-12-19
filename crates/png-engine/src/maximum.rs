@@ -3,7 +3,7 @@ use super::{
     encode_zlib,
     filters::{Samples, Strategy},
     format::Image,
-    inflate, keep_if_verified, regional,
+    inflate, keep_if_verified, regional, trials,
 };
 use miniz_oxide::deflate::{
     compress_to_vec, compress_to_vec_zlib,
@@ -49,6 +49,40 @@ fn deflate_variant(data: &[u8], strategy: CompressionStrategy) -> Option<Vec<u8>
         true
     });
     (status == TDEFLStatus::Done && n == data.len()).then_some(output)
+}
+
+// Row and band probes only need a length. Reuse miniz's allocations, reset
+// the complete dictionary between probes, and stop emitting as soon as the
+// stream cannot strictly improve the incumbent. No actual output is pruned.
+struct Probe {
+    encoder: CompressorOxide,
+    level: u8,
+}
+
+impl Probe {
+    fn new(level: u8) -> Self {
+        let flags = create_comp_flags_from_zip_params(i32::from(level), 0, 0);
+        Self {
+            encoder: CompressorOxide::new(flags),
+            level,
+        }
+    }
+
+    fn size(&mut self, data: &[u8], limit: usize) -> usize {
+        self.encoder.reset();
+        let mut size = 0;
+        let (status, n) = compress_to_output(&mut self.encoder, data, TDEFLFlush::Finish, |part| {
+            size += part.len();
+            size < limit
+        });
+        if size >= limit {
+            limit
+        } else if status == TDEFLStatus::Done && n == data.len() {
+            size
+        } else {
+            compress_to_vec(data, self.level).len().min(limit)
+        }
+    }
 }
 
 // Each branch starts from exactly the same LZ77 dictionary and pending
@@ -101,6 +135,7 @@ fn coordinate_sweep(seed: &[u8], fixed: &[Vec<u8>], stride: usize, reverse: bool
     let count = out.len() / stride;
     let neighbors = (8192 / stride).clamp(1, 4);
     let mut probe = Vec::new();
+    let mut deflate = Probe::new(3);
     for step in 0..count {
         let row = if reverse { count - 1 - step } else { step };
         let start = row.saturating_sub(neighbors) * stride;
@@ -111,13 +146,13 @@ fn coordinate_sweep(seed: &[u8], fixed: &[Vec<u8>], stride: usize, reverse: bool
         probe.extend_from_slice(&out[start..end]);
         let initial = out[index] as usize;
         let mut id = initial;
-        let mut size = compress_to_vec(&probe, 3).len();
+        let mut size = deflate.size(&probe, usize::MAX);
         for (f, layout) in fixed.iter().enumerate() {
             if f == initial {
                 continue;
             }
             probe[local..local + stride].copy_from_slice(&layout[index..index + stride]);
-            let n = compress_to_vec(&probe, 3).len();
+            let n = deflate.size(&probe, size);
             if n < size {
                 id = f;
                 size = n;
@@ -162,7 +197,8 @@ fn band_search(leaders: &[Vec<u8>], stride: usize) -> Option<Vec<u8>> {
     if rows < 16 || leaders.len() < 2 {
         return None;
     }
-    let mut size = compress_to_vec(&best, 7).len();
+    let mut deflate = Probe::new(7);
+    let mut size = deflate.size(&best, usize::MAX);
     let mut saved = Vec::new();
     for division in [4, 8] {
         let band = rows.div_ceil(division) * stride;
@@ -177,7 +213,7 @@ fn band_search(leaders: &[Vec<u8>], stride: usize) -> Option<Vec<u8>> {
                     continue;
                 }
                 best[start..end].copy_from_slice(part);
-                let trial = compress_to_vec(&best, 7).len();
+                let trial = deflate.size(&best, size);
                 if trial < size {
                     size = trial;
                     winner = Some(idx);
@@ -201,7 +237,13 @@ fn options(iterations: u64, patience: u64, splits: u16, enhanced: bool) -> zenzo
     options
 }
 
-fn frame(original: &[u8], seed: &[u8], samples: &Samples) -> Vec<u8> {
+fn frame(
+    original: &[u8],
+    seed: &[u8],
+    samples: &Samples,
+    workers: &trials::Workers<'_>,
+    previous: &[super::FilterTrial],
+) -> Vec<u8> {
     let mut best = original.to_vec();
     let bytes = seed.len();
     let iterations = if bytes <= 256 * 1024 {
@@ -212,13 +254,13 @@ fn frame(original: &[u8], seed: &[u8], samples: &Samples) -> Vec<u8> {
         14
     };
     let enhanced = options(iterations, 10, 40, true);
-    if let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024) {
-        keep_if_verified(&mut best, stream, seed, samples);
-    }
     let row_count = samples.passes.iter().map(|p| p.rows).sum::<usize>();
     // Store rows, not full images, for each prospective layout. Tall narrow
     // images still receive the enhanced encoding of their prior winning layout.
     if row_count > 512 * 1024 {
+        if let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024) {
+            keep_if_verified(&mut best, stream, seed, samples);
+        }
         return best;
     }
     let mut layouts = Vec::new();
@@ -234,17 +276,26 @@ fn frame(original: &[u8], seed: &[u8], samples: &Samples) -> Vec<u8> {
         Strategy::Entropy,
         Strategy::PairEntropy,
         Strategy::ContextEntropy,
-    ] {
-        record(&mut layouts, &mut best, &samples.filtered(s), seed, samples);
-    }
-    if bytes <= 2 * 1024 * 1024 && row_count <= 4096 {
-        record(
-            &mut layouts,
-            &mut best,
-            &samples.filtered(Strategy::DeflateEstimate),
-            seed,
-            samples,
-        );
+    ]
+    .into_iter()
+    .chain((bytes <= 2 * 1024 * 1024 && row_count <= 4096).then_some(Strategy::DeflateEstimate))
+    {
+        // Only a native, single-frame baseline can carry over this ranking.
+        // Its level-9 trial was already considered and could not improve it.
+        if let Some(trial) = previous
+            .iter()
+            .find(|p| p.strategy == s && p.size >= original.len())
+            && let Some(rows) = &trial.rows
+        {
+            if !layouts.iter().any(|l| l.rows == *rows) {
+                layouts.push(Layout {
+                    size: trial.size,
+                    rows: rows.clone(),
+                });
+            }
+        } else {
+            record(&mut layouts, &mut best, &samples.filtered(s), seed, samples);
+        }
     }
     let mut band_rows = None;
     if !samples.header.interlaced && bytes <= 4 * 1024 * 1024 && row_count <= 4096 {
@@ -296,36 +347,70 @@ fn frame(original: &[u8], seed: &[u8], samples: &Samples) -> Vec<u8> {
     let baseline_rows = samples.row_choices(seed);
     let top: Vec<_> = layouts.iter().take(finalists).map(|l| &l.rows).collect();
     let band = band_rows.as_ref().filter(|rows| !top.contains(rows));
+    enum Job<'a> {
+        Seed,
+        Enhanced(&'a [u8]),
+        Classic(&'a [u8]),
+    }
+    // The seed's enhanced encoding does not influence filter ranking. Run
+    // it alongside the finalists but give it priority over the verified
+    // miniz stream, as it had when the seed ran before the layout search.
+    let miniz = best;
+    let mut best = original.to_vec();
+    let mut jobs = vec![Job::Seed];
     for (rank, rows) in top.into_iter().chain(band).enumerate() {
-        let Some(data) = samples.filtered_choices(rows) else {
-            continue;
+        jobs.push(Job::Enhanced(rows));
+        if rank < 2 || Some(rows) == band {
+            jobs.push(Job::Classic(rows));
+        }
+    }
+    trials::run(&mut best, bytes, workers, jobs.len(), |i, best| {
+        let rows = match jobs[i] {
+            Job::Seed => {
+                if let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024) {
+                    keep_if_verified(best, stream, seed, samples);
+                }
+                if miniz.len() < best.len() {
+                    best.clone_from(&miniz);
+                }
+                return;
+            }
+            Job::Enhanced(rows) | Job::Classic(rows) => rows,
         };
+        let Some(data) = samples.filtered_choices(rows) else {
+            return;
+        };
+        if matches!(jobs[i], Job::Classic(_)) {
+            // The upstream and enhanced parsers take different LZ77/Huffman
+            // paths. Smaller chunk boundaries also change the partition search.
+            if let Ok(stream) = encode_zlib(&data, options(iterations, 10, 32, false), 256 * 1024) {
+                keep_if_verified(best, stream, seed, samples);
+            }
+            return;
+        }
         for mode in [
             CompressionStrategy::Filtered,
             CompressionStrategy::RLE,
             CompressionStrategy::HuffmanOnly,
         ] {
             if let Some(stream) = deflate_variant(&data, mode) {
-                keep_if_verified(&mut best, stream, seed, samples);
+                keep_if_verified(best, stream, seed, samples);
             }
         }
-        if *rows != baseline_rows
+        if rows != baseline_rows
             && let Ok(stream) = encode_zlib(&data, enhanced, 1024 * 1024)
         {
-            keep_if_verified(&mut best, stream, seed, samples);
+            keep_if_verified(best, stream, seed, samples);
         }
-        if rank < 2 || Some(rows) == band {
-            // The upstream and enhanced parsers take different LZ77/Huffman
-            // paths. Smaller chunk boundaries also change the partition search.
-            if let Ok(stream) = encode_zlib(&data, options(iterations, 10, 32, false), 256 * 1024) {
-                keep_if_verified(&mut best, stream, seed, samples);
-            }
-        }
-    }
+    });
     best
 }
 
-pub(super) fn improve(input: &[u8]) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn improve(
+    input: &[u8],
+    workers: &trials::Workers<'_>,
+    previous: &[super::FilterTrial],
+) -> Result<Option<Vec<u8>>, String> {
     let image = Image::parse(input)?;
     if image.preserve_entire_file {
         return Ok(None);
@@ -340,8 +425,79 @@ pub(super) fn improve(input: &[u8]) -> Result<Option<Vec<u8>>, String> {
         }
         let raw = inflate(&original, s.header.passes()?.1)?;
         let samples = Samples::decode(s.header, &raw, image.palette)?;
-        streams.push(frame(&original, &raw, &samples));
+        streams.push(frame(&original, &raw, &samples, workers, previous));
     }
     let candidate = image.rebuild(&streams, input.len());
     Ok((candidate.len() < input.len()).then_some(candidate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::{MAGIC, write_chunk};
+
+    #[test]
+    fn reset_probes_match_full_deflate_even_after_a_cutoff() {
+        let mut state = 0x1234_5678u32;
+        let noise: Vec<_> = (0..140_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect();
+        for level in [3, 7] {
+            let mut probe = Probe::new(level);
+            for data in [
+                &noise[..],
+                &[0; 257],
+                &noise[..31],
+                &noise[..32_769],
+                &[4; 8192],
+            ] {
+                let expected = compress_to_vec(data, level).len();
+                for limit in [1, expected, expected + 1, usize::MAX] {
+                    assert_eq!(probe.size(data, limit), expected.min(limit));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_cached_maximum_matches_uncached_serial_search() {
+        // Keep a native layout with sBIT. A valid but non-MinSum selector
+        // exercises the distinction between external and CPU row choices.
+        let mut png = MAGIC.to_vec();
+        let mut header = vec![0, 0, 1, 0, 0, 0, 0, 16];
+        header.extend([8, 6, 0, 0, 0]);
+        write_chunk(&mut png, b"IHDR", &[], &header);
+        write_chunk(&mut png, b"sBIT", &[], &[8; 4]);
+        let mut raw = Vec::new();
+        for y in 0..16 {
+            raw.push(0);
+            for x in 0..256 {
+                raw.extend([(x / 8) as u8, y, (x % 3) as u8, 0]);
+            }
+        }
+        write_chunk(&mut png, b"IDAT", &[], &compress_to_vec_zlib(&raw, 0));
+        write_chunk(&mut png, b"IEND", &[], &[]);
+        let selector: &crate::RowSelector<'_> = &|_, _, rows| Some(vec![3; rows]);
+        let serial = crate::optimize_with_rows(&png, true, Some(selector)).unwrap();
+        let expected = improve(&serial, &trials::serial, &[])
+            .unwrap()
+            .unwrap_or(serial);
+        let mut calls = Vec::new();
+        let requests = std::cell::RefCell::new(&mut calls);
+        let result =
+            crate::optimize_maximum_with_rows_and_workers(&png, Some(selector), &|n, bytes| {
+                assert_eq!(bytes, raw.len());
+                requests.borrow_mut().push(n);
+                n.min(3)
+            })
+            .unwrap();
+        assert_eq!(result, expected);
+        assert!(calls.iter().filter(|&&n| n > 1).count() >= 2);
+        assert_eq!(calls.last(), Some(&1));
+    }
 }

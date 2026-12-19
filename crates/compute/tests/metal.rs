@@ -35,6 +35,42 @@ fn exact_row_selection_on_metal() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", feature = "metal"))]
+#[ignore = "Requires a Metal device; run explicitly on the release Mac"]
+fn packed_tails_panorama_switch_and_buffer_reuse() {
+    // Alternate dispatch shapes and grow only one of the buffers at a time.
+    // Every residue modulo four occurs in the packed output. The tall image
+    // also exceeds the single-dispatch limit of the original one-row kernel.
+    let mut state = 0x4d59_5df4_u32;
+    for (w, h) in [
+        (63, 1),
+        (64, 2),
+        (65, 3),
+        (2047, 4),
+        (2048, 5),
+        (3, 65537),
+        (32768, 7),
+        (2048, 512),
+        (2048, 513),
+        (2049, 511),
+        (127, 19),
+    ] {
+        let bytes: Vec<u8> = (0..w * h * 4)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect();
+        let expected = choose_rows(&bytes, w, h, ComputeMode::Cpu).unwrap();
+        let actual = choose_rows(&bytes, w, h, ComputeMode::Metal).unwrap();
+        assert_eq!(actual.len(), h);
+        assert_eq!(actual, expected, "{w} x {h}");
+    }
+}
+
+#[test]
 fn exact_row_selection_on_cpu() {
     check_scorer(ComputeMode::Cpu);
 }

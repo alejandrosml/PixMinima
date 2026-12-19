@@ -181,21 +181,25 @@ fn valid_apng_preserves_disposal_frame_offsets_and_frame_pixels() {
     write_chunk(&mut b, b"tEXt", &[], b"Comment\0inside frame");
     write_chunk(&mut b, b"fdAT", &3u32.to_be_bytes(), &z[6..]);
     write_chunk(&mut b, b"IEND", &[], &[]);
-    let best = optimize(&b, false).unwrap();
-    assert!(best.len() < b.len());
-    let img = Image::parse(&best).unwrap();
-    assert_eq!(img.streams.len(), 2);
-    assert!(
-        img.chunks
-            .iter()
-            .any(|c| &c.kind == b"fcTL" && c.data == ctl)
-    );
-    for (s, data) in img.streams.iter().zip([data0, data1]) {
-        let decoded = inflate(&img.compressed(s), data.len()).unwrap();
-        assert_eq!(
-            Samples::decode(s.header, &decoded, None).unwrap().bytes,
-            Samples::decode(s.header, &data, None).unwrap().bytes
+    let fast = optimize(&b, false).unwrap();
+    let balanced = optimize_balanced_with_rows(&b, None).unwrap();
+    assert!(balanced.len() <= fast.len());
+    for best in [fast, balanced] {
+        assert!(best.len() < b.len());
+        let img = Image::parse(&best).unwrap();
+        assert_eq!(img.streams.len(), 2);
+        assert!(
+            img.chunks
+                .iter()
+                .any(|c| &c.kind == b"fcTL" && c.data == ctl)
         );
+        for (s, data) in img.streams.iter().zip([&data0, &data1]) {
+            let decoded = inflate(&img.compressed(s), data.len()).unwrap();
+            assert_eq!(
+                Samples::decode(s.header, &decoded, None).unwrap().bytes,
+                Samples::decode(s.header, data, None).unwrap().bytes
+            );
+        }
     }
 }
 
@@ -434,7 +438,7 @@ fn color_key_reduction_preserves_transparent_colors_and_refuses_collisions() {
         let stream = &file.streams[0];
         let raw = inflate(&file.compressed(stream), stream.header.passes().unwrap().1).unwrap();
         let samples = Samples::decode(file.header, &raw, file.palette).unwrap();
-        let reduced = reduce::candidate(&file, &samples, false).unwrap();
+        let reduced = reduce::candidate(&file, &samples, Search::Fast, &trials::serial).unwrap();
         if collision || mid_alpha {
             assert!(reduced.is_none());
         } else {
@@ -512,6 +516,17 @@ fn maximum_keeps_the_thorough_candidate_and_preserves_metadata() {
     }
     let signed = png(&header(17, 6, 8, 6, 0), &[(*b"caBX", vec![22; 8])], &raw);
     assert_eq!(optimize_maximum_with_rows(&signed, None).unwrap(), signed);
+    assert_eq!(optimize_balanced_with_rows(&signed, None).unwrap(), signed);
+    let balanced = optimize_balanced_with_rows(&data, None).unwrap();
+    assert_eq!(parse_samples(&balanced), parse_samples(&data));
+    assert!(balanced.len() <= optimize(&data, false).unwrap().len());
+    let parsed = Image::parse(&balanced).unwrap();
+    for kind in [*b"sBIT", *b"tEXt"] {
+        assert_eq!(
+            a.chunks.iter().find(|c| c.kind == kind).unwrap().data,
+            parsed.chunks.iter().find(|c| c.kind == kind).unwrap().data
+        );
+    }
 }
 
 #[test]

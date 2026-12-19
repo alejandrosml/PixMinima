@@ -5,6 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
+  verify-png:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify the Rust PNG filter selector with Verus
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          curl -fsSL --retry 3 https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-x86-linux.zip -o "$RUNNER_TEMP/verus.zip"
+          echo "89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865  $RUNNER_TEMP/verus.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/verus.zip" -d "$RUNNER_TEMP"
+          VERUS="$RUNNER_TEMP/verus-x86-linux/verus" scripts/verify-verus.sh
   test:
     strategy:
       fail-fast: false
