@@ -446,11 +446,34 @@ impl<'a> Image<'a> {
         None
     }
     pub fn rebuild(&self, replacements: &[Vec<u8>], capacity: usize) -> Vec<u8> {
+        self.rebuild_with_profile(replacements, capacity, None)
+    }
+
+    pub fn rebuild_with_profile(
+        &self,
+        replacements: &[Vec<u8>],
+        capacity: usize,
+        profile: Option<&[u8]>,
+    ) -> Vec<u8> {
         // Keep the original frame numbering and the placement of interspersed ancillary chunks.
         let mut replace: Vec<Option<(usize, Range<usize>)>> =
             (0..self.chunks.len()).map(|_| None).collect();
+        let mut skip_tail = 0..0;
         for (sidx, (stream, bytes)) in self.streams.iter().zip(replacements).enumerate() {
             let count = stream.chunks.len();
+            // The final consecutive fdAT group has no later sequence numbers
+            // to adjust. Keep its first number and every frame control byte.
+            // Leave all fragments intact when ancillary data is interspersed.
+            if sidx > 0
+                && sidx + 1 == self.streams.len()
+                && count > 1
+                && stream.chunks.windows(2).all(|p| p[0] + 1 == p[1])
+            {
+                let first = stream.chunks[0];
+                replace[first] = Some((sidx, 0..bytes.len()));
+                skip_tail = first + 1..first + count;
+                continue;
+            }
             for (j, &i) in stream.chunks.iter().enumerate() {
                 let range = if sidx == 0 {
                     if j == 0 { 0..bytes.len() } else { 0..0 }
@@ -465,12 +488,19 @@ impl<'a> Image<'a> {
         let mut output = Vec::with_capacity(capacity);
         output.extend_from_slice(MAGIC);
         for (i, c) in self.chunks.iter().enumerate() {
+            if skip_tail.contains(&i) {
+                continue;
+            }
             if let Some((n, r)) = &replace[i] {
                 if *n == 0 && r.is_empty() {
                     continue;
                 }
                 let prefix = if *n == 0 { &[][..] } else { &c.data[..4] };
                 write_chunk(&mut output, &c.kind, prefix, &replacements[*n][r.clone()]);
+            } else if c.kind == *b"iCCP"
+                && let Some(data) = profile
+            {
+                write_chunk(&mut output, &c.kind, &[], data);
             } else {
                 output.extend_from_slice(c.full);
             }

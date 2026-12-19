@@ -124,6 +124,17 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
             Effort::Balanced | Effort::Thorough => 16,
             Effort::Maximum => 24,
         };
+        // Bounded per-image cache for identical filtered grayscale and indexed trials.
+        let memo = if matches!(effort, Effort::Thorough | Effort::Maximum)
+            && header[25] == 0
+            && depth == 8
+            && raw <= 512 * 1024
+            && header[28] == 0
+        {
+            5 * MIB
+        } else {
+            0
+        };
         let frames = png_frames(header);
         let animated = frames != Some(1);
         let frame_storage = if animated {
@@ -140,7 +151,8 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
         (
             raw.saturating_mul(factor)
                 .saturating_add(pixels.saturating_mul(8))
-                .saturating_add(frame_storage.saturating_mul(2)),
+                .saturating_add(frame_storage.saturating_mul(2))
+                .saturating_add(memo),
             minimum,
         )
     } else if let Some(pixels) = jpeg_pixels(header) {

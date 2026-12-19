@@ -1,0 +1,18 @@
+[package]
+name = "webp-rust"
+version = "0.5.0"
+edition = "2021"
+publish = false
+description = "PixMinima's private VP8L encoder subset of webp-rust"
+license = "MIT"
+repository = "https://github.com/mith-mmk/webp-rust"
+
+[package.metadata.pixminima]
+upstream-revision = "11a8b6764f2022017164623208089c55048facd1"
+upstream-crate-sha256 = "6f3d550cc6c1263fe13dab53172d0cbb8251dabb90199c14ab4db6102d94f2f5"
+
+[dependencies]
+bin-rs = { version = "0.1.0", features = ["stream", "util"] }
+
+[lints.rust]
+unsafe_code = "forbid"

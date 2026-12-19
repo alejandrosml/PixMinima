@@ -307,6 +307,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vp8l_search_matches_unmodified_webp_rust_050() {
+        // Raw VP8L witnesses generated with crates.io webp-rust 0.5.0 before
+        // changing candidate selection, traceback and color-cache reuse.
+        fn check(width: usize, height: usize, rgba: &[u8], z_level: u8, expected: &[u8]) {
+            let frame = webp_rust::encoder::encode_lossless_rgba_to_vp8l_with_config(
+                width,
+                height,
+                rgba,
+                &webp_rust::LosslessEncodingConfig { z_level },
+            )
+            .unwrap();
+            assert_eq!(frame, expected);
+            assert_eq!(decode(&frame, (width as u32, height as u32)).unwrap(), rgba);
+        }
+        let mut palette = Vec::new();
+        for y in 0..26u8 {
+            for x in 0..53u8 {
+                palette.extend([x & 3, 10 * (y & 3), 0, ((x + y) & 1) * 255]);
+            }
+        }
+        check(
+            53,
+            26,
+            &palette,
+            5,
+            &[
+                0x2f, 0x34, 0x40, 0x06, 0x10, 0xb9, 0x2e, 0x44, 0x44, 0xc0, 0x68, 0x1b, 0x34, 0xd5,
+                0xfc, 0x7f, 0x21, 0xe7, 0x90, 0xcc, 0x4d, 0x08, 0x48, 0x92, 0xfc, 0xbf, 0x39, 0x88,
+                0xfd, 0x3f, 0x01, 0x82, 0x10, 0xb4, 0xfd, 0xa7, 0x20, 0x7c, 0xff, 0xc9, 0x21, 0x9a,
+                0x67, 0xd4,
+            ],
+        );
+        let mut repeated = Vec::new();
+        for y in 0..9u8 {
+            for x in 0..211u8 {
+                repeated.extend([x, x, x, (y & 1) * 255]);
+            }
+        }
+        check(
+            211,
+            9,
+            &repeated,
+            9,
+            &[
+                0x2f, 0xd2, 0x00, 0x02, 0x10, 0xcd, 0x75, 0x21, 0x22, 0x02, 0x42, 0x02, 0x82, 0xff,
+                0xe3, 0x15, 0x21, 0x42, 0x40, 0x50, 0xe4, 0xff, 0x68, 0x02, 0x92, 0xc4, 0xa0, 0x31,
+                0xa4, 0xa0, 0xb8, 0xc8, 0xc4, 0x07,
+            ],
+        );
+    }
+
+    #[test]
     fn lossy_grid_preserves_hidden_samples_alpha_and_metadata() {
         let mut samples = Vec::new();
         for y in 0u8..40 {
@@ -373,6 +425,7 @@ mod tests {
         e.encode(&px, 64, 64, ColorType::Rgba8).unwrap();
         let optimized = optimize(&data, true).unwrap();
         assert!(optimized.len() < data.len());
+        assert_eq!(optimize(&optimized, true).unwrap(), optimized);
         let mut d = WebPDecoder::new(Cursor::new(optimized)).unwrap();
         assert_eq!(d.xmp_metadata().unwrap().unwrap(), b"keep exact bytes");
         let mut actual = vec![0; px.len()];
@@ -428,6 +481,7 @@ mod tests {
         original.extend(chunks);
         let output = optimize(&original, true).unwrap();
         assert!(output.len() < original.len());
+        assert_eq!(optimize(&output, true).unwrap(), output);
         let mut old = WebPDecoder::new(Cursor::new(&original)).unwrap();
         let mut new = WebPDecoder::new(Cursor::new(&output)).unwrap();
         assert_eq!(old.num_frames(), 2);

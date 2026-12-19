@@ -24,7 +24,7 @@ pub use requantize::requantize_jpeg_with;
 use crate::ceil_div;
 use crate::component::{Component, interleave_order};
 use crate::huffman::{BitWriter, HuffTable, build_huff_table, emit_dht};
-use crate::progressive::encode_progressive_scans;
+use crate::progressive::{encode_extra_scans, encode_progressive_scans};
 use crate::symbols::for_each_symbol;
 
 /// Cap on total allocated coefficient blocks (~1 GiB of coefficients),
@@ -50,14 +50,21 @@ pub fn optimize_jpeg(data: &[u8]) -> Option<Vec<u8>> {
 /// input exceeds them.
 pub fn optimize_jpeg_with(data: &[u8], limits: &Limits) -> Option<Vec<u8>> {
     let parsed = parse_and_decode(data, false, limits)?;
-    Some(reencode(data, parsed, ScanSearch::Thorough))
+    reencode(data, parsed, ScanSearch::Thorough)
 }
 
 /// Try a denser progressive scan plan. Callers can retain the ordinary plan if
 /// its emitted byte stream is smaller.
 pub fn optimize_jpeg_maximum_with(data: &[u8], limits: &Limits) -> Option<Vec<u8>> {
     let parsed = parse_and_decode(data, false, limits)?;
-    Some(reencode(data, parsed, ScanSearch::Maximum))
+    reencode(data, parsed, ScanSearch::Maximum)
+}
+
+/// One additional progressive plan only. The caller must retain and compare
+/// the verified Maximum result after compaction of both files.
+pub fn optimize_jpeg_extra_with(data: &[u8], limits: &Limits) -> Option<Vec<u8>> {
+    let parsed = parse_and_decode(data, false, limits)?;
+    reencode(data, parsed, ScanSearch::Extra)
 }
 
 /// Like [`optimize_jpeg`], but the output is always a baseline sequential
@@ -75,7 +82,7 @@ pub fn optimize_jpeg_baseline(data: &[u8]) -> Option<Vec<u8>> {
 /// when the input exceeds them.
 pub fn optimize_jpeg_baseline_with(data: &[u8], limits: &Limits) -> Option<Vec<u8>> {
     let parsed = parse_and_decode(data, false, limits)?;
-    Some(reencode(data, parsed, ScanSearch::Baseline))
+    reencode(data, parsed, ScanSearch::Baseline)
 }
 
 /// Compare all quantized coefficients representing image samples. Dummy MCU
@@ -1153,9 +1160,10 @@ enum ScanSearch {
     Baseline,
     Thorough,
     Maximum,
+    Extra,
 }
 
-fn reencode(data: &[u8], p: Parsed, search: ScanSearch) -> Vec<u8> {
+fn reencode(data: &[u8], p: Parsed, search: ScanSearch) -> Option<Vec<u8>> {
     let placed = Placed::new(data, &p, |_| {}, |seg, out| out.extend_from_slice(seg));
     encode_parsed(placed, p, search)
 }
@@ -1211,7 +1219,7 @@ impl Placed {
 
 /// Write `p`'s coefficients around `placed`'s segments: baseline, and
 /// progressive when allowed, keeping the smaller.
-fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Vec<u8> {
+fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Option<Vec<u8>> {
     let Placed {
         head,
         after_frame,
@@ -1252,6 +1260,17 @@ fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Vec<u8> {
         }
     };
 
+    // Extra competes against the existing result in the parent module.
+    // Avoid rebuilding either the sequential or ordinary progressive candidate.
+    if search == ScanSearch::Extra {
+        let mut prefix = head;
+        emit_sof(&mut prefix, 0xC2);
+        prefix.extend_from_slice(&after_frame);
+        let mut out = encode_extra_scans(&comps, &order, prefix)?;
+        out.splice(out.len() - 2..out.len() - 2, before_end);
+        return Some(out);
+    }
+
     // Baseline candidate: one interleaved scan, per-image Huffman tables.
     let n_tables = comps.iter().map(|c| c.table_class).max().unwrap_or(0) * 2 + 2;
     let baseline = {
@@ -1289,7 +1308,7 @@ fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Vec<u8> {
     };
 
     if search == ScanSearch::Baseline {
-        return baseline;
+        return Some(baseline);
     }
     // Progressive candidate with the measured scan script; keep the smaller.
     let mut prog_head = head;
@@ -1299,11 +1318,11 @@ fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Vec<u8> {
         encode_progressive_scans(&comps, &order, prog_head, search == ScanSearch::Maximum);
     let eoi = prog.len() - 2;
     prog.splice(eoi..eoi, before_end);
-    if prog.len() <= baseline.len() {
+    Some(if prog.len() <= baseline.len() {
         prog
     } else {
         baseline
-    }
+    })
 }
 
 // ------------------------------------------------------------------ tests

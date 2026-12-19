@@ -3,6 +3,9 @@
 
 use crate::component::Component;
 
+#[path = "dense_cost.rs"]
+pub(crate) mod dense_cost;
+
 /// Bit category of a coefficient value (0..=11 for baseline).
 #[inline]
 pub(crate) fn category(v: i32) -> u8 {

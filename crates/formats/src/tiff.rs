@@ -616,6 +616,7 @@ mod tests {
             let (input, original) = sample(o);
             let candidate = optimize(&input, true).unwrap();
             assert!(candidate.len() < input.len());
+            assert_eq!(optimize(&candidate, true).unwrap(), candidate);
             let pages = read_pages(&candidate, o).unwrap().unwrap();
             assert_eq!(pages.len(), 2);
             for (page, expected) in pages.iter().zip(original) {
@@ -663,6 +664,7 @@ mod tests {
         let pages = read_pages(&candidate, o).unwrap().unwrap();
         let page = &pages[0];
         assert_eq!(page.strips.len(), 1);
+        assert_eq!(optimize(&candidate, true).unwrap(), candidate);
         assert_eq!(scalar(&page.fields, 278, 0, o).unwrap(), 16);
         let mut samples = decode(
             page.strips[0],

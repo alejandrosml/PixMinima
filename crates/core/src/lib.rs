@@ -127,11 +127,11 @@ fn optimize_candidate(
         return Err("File exceeds the 256 MiB input limit".into());
     }
     let (kind, mut bytes) = optimize_round(input, options.effort, compute, queue)?;
-    // Further search can exploit a previously changed palette, scan or strip layout.
-    if options.effort == Effort::Maximum
-        && bytes.len() < input.len()
-        && matches!(kind, "JPEG" | "WebP" | "GIF" | "TIFF")
-    {
+    // Only JPEG can expose a new search here. GIF has already tried the
+    // remaining LZW code sizes, WebP starts from the same verified pixels,
+    // and TIFF has already tried this strip grouping and both predictors.
+    // Keep the separate pass below for newly quantized lossy samples.
+    if options.effort == Effort::Maximum && bytes.len() < input.len() && kind == "JPEG" {
         let candidate = optimize_round(&bytes, Effort::Thorough, compute, queue);
         if let Ok((_, further)) = candidate
             && further.len() < bytes.len()

@@ -438,7 +438,8 @@ fn color_key_reduction_preserves_transparent_colors_and_refuses_collisions() {
         let stream = &file.streams[0];
         let raw = inflate(&file.compressed(stream), stream.header.passes().unwrap().1).unwrap();
         let samples = Samples::decode(file.header, &raw, file.palette).unwrap();
-        let reduced = reduce::candidate(&file, &samples, Search::Fast, &trials::serial).unwrap();
+        let reduced =
+            reduce::candidate(&file, &samples, Search::Fast.into(), &trials::serial).unwrap();
         if collision || mid_alpha {
             assert!(reduced.is_none());
         } else {
@@ -707,5 +708,162 @@ fn optional_palette_declines_unsupported_layouts_and_metadata() {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn collapse_only_last_contiguous_apng_group() {
+    for separate_poster in [false, true] {
+        for metadata_inside in [false, true] {
+            let mut file = MAGIC.to_vec();
+            write_chunk(&mut file, b"IHDR", &[], &header(3, 2, 8, 6, 0));
+            let count = if separate_poster { 2 } else { 3 };
+            write_chunk(&mut file, b"acTL", &[], &[0, 0, 0, count, 0, 0, 0, 0]);
+            let mut seq = 0u32;
+            if !separate_poster {
+                write_chunk(&mut file, b"fcTL", &[], &framectl(seq, 3, 2, 0, 0));
+                seq += 1;
+            }
+            write_chunk(&mut file, b"IDAT", &[], &compress_to_vec_zlib(&[0; 26], 0));
+            for x in 0..=1 {
+                write_chunk(&mut file, b"fcTL", &[], &framectl(seq, 2, 1, x, 1));
+                seq += 1;
+                // Include hidden RGB, an empty payload and nonuniform cuts.
+                let data = [0, 35, x as u8, 59, 0, 0, 42, 0, 255];
+                let z = compress_to_vec_zlib(&data, 0);
+                for (j, part) in [&z[..3], &z[3..3], &z[3..8], &z[8..]]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if metadata_inside && x == 1 && j == 2 {
+                        write_chunk(&mut file, b"tEXt", &[], b"note\0between fragments");
+                    }
+                    write_chunk(&mut file, b"fdAT", &seq.to_be_bytes(), part);
+                    seq += 1;
+                }
+            }
+            write_chunk(&mut file, b"tEXt", &[], b"note\0after frames");
+            write_chunk(&mut file, b"IEND", &[], &[]);
+            let original = Image::parse(&file).unwrap();
+            let streams: Vec<_> = original
+                .streams
+                .iter()
+                .map(|s| original.compressed(s))
+                .collect();
+            let joined = original.rebuild(&streams, file.len());
+            assert_eq!(
+                file.len() - joined.len(),
+                if metadata_inside { 0 } else { 48 }
+            );
+            let expected = if metadata_inside { 4 } else { 1 };
+            for output in [joined.clone(), optimize(&file, false).unwrap()] {
+                let parsed = Image::parse(&output).unwrap();
+                assert_eq!(parsed.streams.len(), 3);
+                assert_eq!(parsed.streams[1].chunks.len(), 4);
+                assert_eq!(parsed.streams[2].chunks.len(), expected);
+                let metadata = |img: &Image<'_>| {
+                    img.chunks
+                        .iter()
+                        .filter(|c| !matches!(&c.kind, b"IDAT" | b"fdAT"))
+                        .map(|c| (c.kind, c.data.to_vec()))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(metadata(&original), metadata(&parsed));
+                for (s, old) in parsed.streams.iter().zip(&streams) {
+                    let stream = parsed.compressed(s);
+                    if output == joined {
+                        assert_eq!(&stream, old);
+                    }
+                    let samples = |v: &[u8]| {
+                        let decoded = inflate(v, s.header.passes().unwrap().1).unwrap();
+                        Samples::decode(s.header, &decoded, None).unwrap().bytes
+                    };
+                    assert_eq!(samples(old), samples(&stream));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stream_memo_respects_exact_bytes_failures_and_memory_budget() {
+    let m = StreamMemo::default();
+    let fail = |_: &[u8]| Err("failure".to_string());
+    assert!(m.get_or_encode(&[0], fail).is_err());
+    for x in 0..10u8 {
+        assert_eq!(m.get_or_encode(&[x], |_| Ok(vec![x + 1])).unwrap(), [x + 1]);
+    }
+    assert_eq!(m.0.lock().unwrap().len(), StreamMemo::MAX_PAIRS);
+    assert_eq!(
+        m.get_or_encode(&[0], |_| panic!("cache miss")).unwrap(),
+        [1]
+    );
+    assert!(
+        m.get_or_encode(&[0, 0], |_| Err("miss".to_string()))
+            .is_err()
+    );
+    assert!(m.get_or_encode(&[6], |_| Err("miss".to_string())).is_err());
+    let m = StreamMemo::default();
+    let large = vec![0; StreamMemo::MAX_INPUT + 1];
+    let _ = m.get_or_encode(&large, |_| Ok(vec![1])).unwrap();
+    let _ = m.get_or_encode(&[1], |_| Ok(large)).unwrap();
+    assert!(m.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn gray_background_must_survive_depth_change_at_its_original_position() {
+    // All images have a two-color grayscale raster in a truecolor PNG.
+    for depth in [8u8, 16] {
+        let peak = if depth == 8 { 255u16 } else { 65535 };
+        let mut raw = vec![0];
+        for i in 0..127 {
+            let v = if i % 3 == 0 { peak } else { 0u16 };
+            for _ in 0..3 {
+                raw.extend_from_slice(&v.to_be_bytes()[usize::from(depth == 8)..]);
+            }
+        }
+        for (bg, expected) in [
+            ([peak; 3], Some((1u8, 1u16))),
+            ([0; 3], Some((1, 0))),
+            ([peak / 3; 3], Some((2, 1))),
+            ([peak / 15; 3], Some((4, 1))),
+            ([7; 3], Some((depth, 7))),
+            ([peak, 0, peak], None),
+        ] {
+            let background: Vec<u8> = bg.into_iter().flat_map(u16::to_be_bytes).collect();
+            let input = png(
+                &header(127, 1, depth, 2, 0),
+                &[
+                    (*b"tEXt", b"K\0Before".to_vec()),
+                    (*b"bKGD", background.clone()),
+                    (*b"tEXt", b"K\0After".to_vec()),
+                ],
+                &raw,
+            );
+            let image = Image::parse(&input).unwrap();
+            let data = Samples::decode(image.header, &raw, None).unwrap();
+            let candidate =
+                reduce::candidate(&image, &data, Search::Fast.into(), &trials::serial).unwrap();
+            if let Some((bits, gray)) = expected {
+                let bytes = candidate.unwrap();
+                let result = Image::parse(&bytes).unwrap();
+                assert_eq!((result.header.color, result.header.depth), (0, bits));
+                assert_eq!(result.chunks[1].data, b"K\0Before");
+                assert_eq!(&result.chunks[2].kind, b"bKGD");
+                assert_eq!(result.chunks[2].data, gray.to_be_bytes());
+                assert_eq!(result.chunks[3].data, b"K\0After");
+                let (_, samples) = parse_samples(&bytes);
+                for i in 0..127 {
+                    let v = match bits {
+                        16 => usize::from(u16::from_be_bytes([samples[2 * i], samples[2 * i + 1]])),
+                        8 => usize::from(samples[i]),
+                        _ => crate::filters::sample(&samples, i, bits),
+                    };
+                    assert_eq!(v, if i % 3 == 0 { (1usize << bits) - 1 } else { 0 });
+                }
+            } else {
+                assert!(candidate.is_none());
+            }
+        }
     }
 }

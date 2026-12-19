@@ -11,7 +11,7 @@ smallpeg = { path = "vendor/smallpeg" }
 weezl = "=0.2.1"
 image-webp = "=0.2.4"
 rusty_webp = { version = "=0.2.1", default-features = false }
-webp-rust = { version = "=0.5.0", default-features = false }
+webp-rust = { path = "../../vendor/webp-rust" }
 jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 

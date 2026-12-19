@@ -18,7 +18,7 @@ const MAXIMUM_CUTS: &[usize] = &[
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27,
     29, 31, 34, 37, 40, 43, 47, 51, 55, 59, 64,
 ];
-const LEVELS: usize = 6;
+const LEVELS: usize = crate::symbols::dense_cost::LEVELS;
 
 #[derive(Clone, Copy)]
 struct Band {
@@ -48,6 +48,9 @@ fn statistics(ac: &SparseAc, band: Band) -> ([u32; 256], u64) {
 }
 
 fn bits(freq: &[u32; 256], payload: u64, actual: u64, sampled: u64) -> u64 {
+    if let Some((coded, symbols)) = crate::tree_cost::price(freq) {
+        return (coded + payload) * actual / sampled + 8 * (31 + symbols);
+    }
     let h = build_huff_table(freq);
     let coded: u64 = freq
         .iter()
@@ -100,13 +103,14 @@ impl Splits {
     }
 }
 
-fn bands(ac: &SparseAc, maximum: bool) -> Vec<Band> {
-    let (cuts, sample) = if maximum {
-        (MAXIMUM_CUTS, ac.sample_runs(64, 64))
+fn bands(ac: &SparseAc, groups: Option<usize>) -> Vec<Band> {
+    let (cuts, sample) = if let Some(groups) = groups {
+        (MAXIMUM_CUTS, ac.sample_runs(groups, 64))
     } else {
         (CUTS, ac.sample())
     };
     let sample = sample.as_ref().unwrap_or(ac);
+    let mask = crate::symbols::dense_cost::CostIndex::new(sample);
     let actual = ac.block_count() as u64;
     let sampled = sample.block_count() as u64;
     let n = cuts.len();
@@ -116,22 +120,10 @@ fn bands(ac: &SparseAc, maximum: bool) -> Vec<Band> {
         for (j, &stop) in cuts.iter().enumerate().skip(i + 1) {
             let idx = i * n + j;
             for level in 0..LEVELS {
-                let band = Band {
-                    start,
-                    end: stop - 1,
-                    level: level as u8,
-                    refinement: false,
-                };
-                let (f, p) = statistics(sample, band);
+                let (f, p) = mask.stats(start, stop - 1, level as u8, false);
                 first[idx][level] = bits(&f, p, actual, sampled);
                 if level + 1 < LEVELS {
-                    let (f, p) = statistics(
-                        sample,
-                        Band {
-                            refinement: true,
-                            ..band
-                        },
-                    );
+                    let (f, p) = mask.stats(start, stop - 1, level as u8, true);
                     refine[idx][level] = bits(&f, p, actual, sampled);
                 }
             }
@@ -243,7 +235,7 @@ pub(super) fn plan(
     comps: &[Component],
     order: &[(usize, usize)],
     sparse: &[SparseAc],
-    maximum: bool,
+    groups: Option<usize>,
 ) -> Option<Vec<ScanSpec>> {
     if order.len() < 32 {
         return None;
@@ -270,7 +262,7 @@ pub(super) fn plan(
     let mut selected: Vec<_> = sparse
         .iter()
         .enumerate()
-        .flat_map(|(ci, ac)| bands(ac, maximum).into_iter().map(move |s| (ci, s)))
+        .flat_map(|(ci, ac)| bands(ac, groups).into_iter().map(move |s| (ci, s)))
         .collect();
     let dc_count = if independent_dc {
         separate.len()

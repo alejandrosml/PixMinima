@@ -59,6 +59,24 @@ impl Layout {
     }
 }
 
+// A neutral suggested background survives RGB -> grayscale if every
+// component is identical and the chosen target depth represents it exactly.
+// The parser has checked the range, ordering and uniqueness of bKGD.
+fn background_gray(image: &Image<'_>) -> Result<Option<u16>, ()> {
+    let Some(c) = image.chunks.iter().find(|c| &c.kind == b"bKGD") else {
+        return Ok(None);
+    };
+    let v = match (image.header.color, c.data) {
+        (0, [a, b]) => [*a, *b],
+        (2, [a, b, c, d, e, f]) if a == c && a == e && b == d && b == f => [*a, *b],
+        _ => return Err(()),
+    };
+    Ok(Some(scale_to_16(
+        u16::from_be_bytes(v) as usize,
+        image.header.depth,
+    )))
+}
+
 fn eligible(image: &Image<'_>) -> bool {
     if image.header.interlaced
         || image.streams.len() != 1
@@ -66,7 +84,7 @@ fn eligible(image: &Image<'_>) -> bool {
     {
         return false;
     }
-    // bKGD, sBIT, hIST, ICC and private chunks may reference the exact source
+    // sBIT, hIST, ICC and private chunks may reference the exact source
     // channel layout, color space or palette. Never guess their intended meaning.
     image.chunks.iter().all(|c| {
         matches!(
@@ -84,6 +102,7 @@ fn eligible(image: &Image<'_>) -> bool {
                 | b"zTXt"
                 | b"eXIf"
         ) || (image.header.color == 3 && matches!(&c.kind, b"PLTE" | b"tRNS"))
+            || (image.header.color == 2 && &c.kind == b"bKGD")
     })
 }
 
@@ -404,6 +423,13 @@ fn rebuild(image: &Image<'_>, dst: &Layout, stream: &[u8]) -> Vec<u8> {
                 bytes[9] = dst.h.color;
                 write_chunk(&mut out, &c.kind, &[], &bytes);
             }
+            b"bKGD" if image.header.color == 2 && dst.h.color == 0 => {
+                let v = u16::from_be_bytes([c.data[0], c.data[1]]);
+                let gray = scale_to_16(usize::from(v), image.header.depth);
+                let scale = 65535 / ((1u32 << dst.h.depth) - 1);
+                let sample = (u32::from(gray) / scale) as u16;
+                write_chunk(&mut out, b"bKGD", &[], &sample.to_be_bytes());
+            }
             b"PLTE" | b"tRNS" => {}
             b"IDAT" => {
                 if data_written {
@@ -470,14 +496,35 @@ fn estimate(image: &Image<'_>, src: &Layout, original: &Samples, layout: Layout)
 pub(crate) fn candidate(
     image: &Image<'_>,
     original: &Samples,
-    level: Search,
+    policy: super::SearchPolicy<'_>,
     workers: &trials::Workers<'_>,
 ) -> Result<Option<Vec<u8>>, String> {
+    let level = policy.level;
     if !eligible(image) {
         return Ok(None);
     }
     let src = source_layout(image)?;
-    let layouts = layouts(&src, original);
+    let Ok(background) = background_gray(image) else {
+        return Ok(None);
+    };
+    let mut layouts = layouts(&src, original);
+    if let Some(gray) = background {
+        // An intermediate gray background can require more bits than the raster.
+        // Gray sample grids nest exactly at 1, 2, 4, 8 and 16 bits.
+        layouts.retain_mut(|l| {
+            if l.h.color != 0 {
+                return false;
+            }
+            if let Some(depth) = [1, 2, 4, 8, 16]
+                .into_iter()
+                .find(|&d| d >= l.h.depth && d <= src.h.depth && can_represent(gray, d))
+            {
+                l.h.depth = depth;
+                return true;
+            }
+            false
+        });
+    }
     let spatial = if level != Search::Fast {
         layouts
             .iter()
@@ -511,7 +558,7 @@ pub(crate) fn candidate(
         ..
     } in [standard, extra].into_iter().flatten()
     {
-        let stream = search(&compressed, &raw, &trial, level, None, None, workers)?.stream;
+        let stream = search(&compressed, &raw, &trial, policy, None, None, workers)?.stream;
         let file = rebuild(image, &layout, &stream);
         if result.as_ref().is_some_and(|b| b.len() <= file.len()) {
             continue;
@@ -524,7 +571,9 @@ pub(crate) fn candidate(
             &inflate(&actual.compressed(parsed), parsed.header.passes()?.1)?,
             actual.palette,
         )?;
-        if equal(&src, original, &decoded_layout, &verified) {
+        if background_gray(&actual) == Ok(background)
+            && equal(&src, original, &decoded_layout, &verified)
+        {
             result = Some(file);
         }
     }
@@ -572,7 +621,7 @@ pub(super) fn indexed_candidate(
         &compressed,
         &raw,
         &samples,
-        Search::from_thorough(thorough),
+        Search::from_thorough(thorough).into(),
         None,
         None,
         &trials::serial,

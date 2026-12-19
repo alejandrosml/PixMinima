@@ -847,6 +847,25 @@ fn calculate_tree_size_with_scratch(
     enhanced: bool,
     scratch: &mut HuffmanScratch,
 ) -> usize {
+    let result = header_rle::minimum(ll_lengths, d_lengths, enhanced, scratch);
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(
+        result,
+        reference_tree_size(ll_lengths, d_lengths, enhanced, scratch)
+    );
+    result
+}
+
+#[path = "header_rle.rs"]
+mod header_rle;
+
+#[cfg(debug_assertions)]
+fn reference_tree_size(
+    ll_lengths: &[u32],
+    d_lengths: &[u32],
+    enhanced: bool,
+    scratch: &mut HuffmanScratch,
+) -> usize {
     static TRUTH_TABLE: [(bool, bool, bool); 8] = [
         (false, false, false),
         (true, false, false),

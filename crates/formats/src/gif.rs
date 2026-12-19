@@ -443,6 +443,7 @@ mod tests {
         input.push(0x3b);
         let result = optimize(&input, true).unwrap();
         assert!(result.len() < input.len());
+        assert_eq!(optimize(&result, true).unwrap(), result);
         let mut p = 38;
         for pixels in expected {
             assert_eq!(

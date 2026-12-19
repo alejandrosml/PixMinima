@@ -205,16 +205,60 @@ pub(crate) fn encode_progressive_scans(
         }
     }
 
-    let Some(extended) = scan_search::plan(comps, order, &sparse, maximum) else {
-        return emit_scans(comps, order, out, &sparse, scans, false, maximum);
+    let Some(extended) = scan_search::plan(comps, order, &sparse, maximum.then_some(64)) else {
+        return emit_scans(comps, order, out, &sparse, scans, Tuning::Off, maximum);
     };
-    let ordinary = emit_scans(comps, order, out.clone(), &sparse, scans, false, maximum);
-    let extended = emit_scans(comps, order, out, &sparse, extended, true, maximum);
+    let ordinary = emit_scans(
+        comps,
+        order,
+        out.clone(),
+        &sparse,
+        scans,
+        Tuning::Off,
+        maximum,
+    );
+    let extended = emit_scans(
+        comps,
+        order,
+        out,
+        &sparse,
+        extended,
+        Tuning::Sample,
+        maximum,
+    );
     if extended.len() < ordinary.len() {
         extended
     } else {
         ordinary
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tuning {
+    Off,
+    Sample,
+    Prefix,
+}
+
+pub(crate) fn encode_extra_scans(
+    comps: &[Component],
+    order: &[(usize, usize)],
+    out: Vec<u8>,
+) -> Option<Vec<u8>> {
+    if order.len() < 32 {
+        return None;
+    }
+    let sparse: Vec<SparseAc> = comps.iter().map(sparse_ac).collect();
+    let scans = scan_search::plan(comps, order, &sparse, Some(128))?;
+    Some(emit_scans(
+        comps,
+        order,
+        out,
+        &sparse,
+        scans,
+        Tuning::Prefix,
+        true,
+    ))
 }
 
 fn emit_scans(
@@ -223,7 +267,7 @@ fn emit_scans(
     mut out: Vec<u8>,
     sparse: &[SparseAc],
     scans: Vec<ScanSpec>,
-    tune: bool,
+    tune: Tuning,
     reuse: bool,
 ) -> Vec<u8> {
     use ScanSpec::*;
@@ -243,11 +287,23 @@ fn emit_scans(
     // may reuse any active table covering its symbols, skipping the DHT.
     let mut ac_slots: Vec<HuffTable> = Vec::new();
     let mut last_use = [0usize; 4];
+    let actual_prefix = tune == Tuning::Prefix;
     for (index, spec) in scans.into_iter().enumerate() {
         match spec {
             DcComponent { ci, al, freq } => {
                 let first = freq.is_some();
-                let h = freq.as_ref().map(build_huff_table);
+                let mut h = freq.as_ref().map(build_huff_table);
+                if actual_prefix && let Some(table) = &h {
+                    let mut sample = crate::stuffing::Sample::extended(table);
+                    scan_search::component_dc(&comps[ci], al, true, |sym, n, bits| {
+                        let (code, len) = table.codes[sym as usize];
+                        sample.push(Some(sym), code, len);
+                        sample.push(None, bits, n);
+                    });
+                    if let Some(updated) = sample.dc(table) {
+                        h = Some(updated);
+                    }
+                }
                 if let Some(h) = &h {
                     emit_dht(&mut out, 0, 0, h);
                 }
@@ -275,7 +331,20 @@ fn emit_scans(
                 out = writer.out;
             }
             DcFirst { al, freqs } => {
-                let tables: Vec<HuffTable> = freqs.iter().map(build_huff_table).collect();
+                let mut tables: Vec<HuffTable> = freqs.iter().map(build_huff_table).collect();
+                if actual_prefix {
+                    for target in 0..tables.len() {
+                        let mut sample = crate::stuffing::Sample::extended(&tables[target]);
+                        for_each_dc_symbol(comps, order, al, |tbl, sym, n, bits| {
+                            let (code, len) = tables[tbl].codes[sym as usize];
+                            sample.push((target == tbl).then_some(sym), code, len);
+                            sample.push(None, bits, n);
+                        });
+                        if let Some(updated) = sample.dc(&tables[target]) {
+                            tables[target] = updated;
+                        }
+                    }
+                }
                 for (dest, t) in tables.iter().enumerate() {
                     emit_dht(&mut out, 0, dest as u8, t);
                 }
@@ -362,9 +431,17 @@ fn emit_scans(
                 };
                 let mut best = emit(&table, slot, true);
                 let mut new_table = table;
-                if tune && best.len() > 96 {
-                    let mut sample = crate::stuffing::Sample::new();
-                    let selected = sparse[ci].sample();
+                if tune != Tuning::Off && best.len() > 96 {
+                    let mut sample = if actual_prefix {
+                        crate::stuffing::Sample::extended(&new_table)
+                    } else {
+                        crate::stuffing::Sample::new()
+                    };
+                    let selected = if actual_prefix {
+                        None
+                    } else {
+                        sparse[ci].sample()
+                    };
                     walk(
                         selected.as_ref().unwrap_or(&sparse[ci]),
                         &mut |sym, n, b| {
@@ -375,6 +452,9 @@ fn emit_scans(
                             sample.push(None, b, n);
                         },
                     );
+                    if actual_prefix {
+                        sample.finish();
+                    }
                     if let Some(t) = sample.improve(&new_table) {
                         let alternative = emit(&t, slot, true);
                         if alternative.len() < best.len() {

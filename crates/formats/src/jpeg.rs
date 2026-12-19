@@ -67,6 +67,22 @@ fn inspect(data: &[u8]) -> Result<Frame<'_>, String> {
                 if f.layout.replace(payload).is_some() {
                     return Err("Multiple JPEG frame headers".into());
                 }
+                // The coefficient writer numbers components from 1 and uses
+                // 1x1 sampling for grayscale. Leave other layouts intact rather
+                // than normalizing the SOF and failing the strict comparison.
+                if let Some(components) = payload.get(6..)
+                    && components.len() == 3 * usize::from(payload[5])
+                {
+                    f.keep_original |=
+                        components
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .enumerate()
+                            .any(|(i, c)| {
+                                usize::from(c[0]) != i + 1 || (payload[5] == 1 && c[1] != 0x11)
+                            });
+                }
             }
             // Other coding modes are valid, but not supported by the coefficient codec.
             0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
@@ -198,13 +214,20 @@ pub(crate) fn optimize(data: &[u8], thorough: bool) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn optimize_maximum(data: &[u8]) -> Result<Vec<u8>, String> {
-    let ordinary = optimize(data, true)?;
+    let mut best = optimize(data, true)?;
     if let Ok(candidate) = encode(data, smallpeg::optimize_jpeg_maximum_with)
-        && candidate.len() < ordinary.len()
+        && candidate.len() < best.len()
     {
-        return Ok(candidate);
+        best = candidate;
     }
-    Ok(ordinary)
+    // Price the extra plan on its final compacted, independently verified file.
+    // The existing Maximum result wins ties, skips and validation failures.
+    if let Ok(candidate) = encode(data, smallpeg::optimize_jpeg_extra_with)
+        && candidate.len() < best.len()
+    {
+        best = candidate;
+    }
+    Ok(best)
 }
 
 fn encode(
@@ -336,6 +359,39 @@ mod tests {
     }
 
     #[test]
+    fn extra_scan_plan_preserves_markers_and_rejects_modified_metadata() {
+        let jpeg = include_bytes!("../tests/fixtures/progressive-search.jpg");
+        let mut source = jpeg[..2].to_vec();
+        // An EOI inside a length-delimited comment must not end the image.
+        source.extend_from_slice(b"\xff\xfe\x00\x0dextra-com\xff\xd9");
+        source.extend_from_slice(&jpeg[2..jpeg.len() - 2]);
+        source.extend_from_slice(b"\xff\xfe\x00\x06tail\xff\xd9");
+        let verified = encode(&source, smallpeg::optimize_jpeg_extra_with).unwrap();
+        assert!(verified.len() < source.len());
+        let before = inspect(&source).unwrap();
+        let after = inspect(&verified).unwrap();
+        assert_eq!(before.metadata, after.metadata);
+        assert_eq!(before.quantization, after.quantization);
+        assert_eq!(before.layout, after.layout);
+        assert!(smallpeg::same_coefficients(
+            &source,
+            &verified,
+            &smallpeg::Limits::default()
+        ));
+        assert_eq!(decode(&source).unwrap(), decode(&verified).unwrap());
+
+        let corrupted = encode(&source, |input, limits| {
+            let mut out = smallpeg::optimize_jpeg_extra_with(input, limits)?;
+            let index = out.windows(9).position(|w| w == b"extra-com")?;
+            out[index] ^= 1;
+            Some(out)
+        });
+        assert!(corrupted.unwrap_err().contains("metadata"));
+        source.extend_from_slice(b"attached second object");
+        assert_eq!(optimize_maximum(&source).unwrap(), source);
+    }
+
+    #[test]
     fn pictures_with_attachments_are_ignored() {
         let mut image = striped_jpeg();
         image.extend_from_slice(b"attached second object");
@@ -349,6 +405,29 @@ mod tests {
         signed.extend_from_slice(b"\xff\xeb\x00\x06JUMB");
         signed.extend(&image[2..]);
         assert_eq!(optimize(&signed, true).unwrap(), signed);
+    }
+
+    #[test]
+    fn noncanonical_component_layouts_remain_byte_identical() {
+        let gray = striped_jpeg();
+        let color = include_bytes!("../tests/fixtures/progressive-search.jpg");
+        for (src, count) in [(gray.as_slice(), 1), (color.as_slice(), 3)] {
+            // Both fixtures have one interleaved or grayscale sequential scan.
+            let sof = src.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+            let sos = src.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
+            let mut zero_based = src.to_vec();
+            for id in 0..count {
+                zero_based[sof + 10 + id * 3] = id as u8;
+                zero_based[sos + 5 + id * 2] = id as u8;
+            }
+            assert_eq!(optimize_maximum(&zero_based).unwrap(), zero_based);
+            assert!(optimize_lossy(&zero_based, true).unwrap().is_none());
+            if count == 1 {
+                let mut other_sampling = src.to_vec();
+                other_sampling[sof + 11] = 0x22;
+                assert_eq!(optimize_maximum(&other_sampling).unwrap(), other_sampling);
+            }
+        }
     }
 
     #[test]

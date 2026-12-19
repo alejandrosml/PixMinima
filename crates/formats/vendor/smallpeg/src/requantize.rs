@@ -95,5 +95,5 @@ pub fn requantize_jpeg_with(data: &[u8], limits: &Limits, thorough: bool) -> Opt
     } else {
         ScanSearch::Baseline
     };
-    Some(encode_parsed(placed, parsed, search))
+    encode_parsed(placed, parsed, search)
 }

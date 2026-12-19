@@ -8,3 +8,7 @@ Changes made on 20 November 2026 in the following files.
 - `src/deflate.rs` moves the bit writer out of the encoder during a compression call. If that call unwinds, the encoder's destructor sees an empty writer and cannot repeat the operation during unwinding.
 
 PixMinima's PNG tests exercise the common zlib encoder with steady regions and transitions. EXR scanline groups, TIFF strips, PSD ZIP composites and PNG image streams share this encoder.
+
+Changes made on 19 December 2026 for PixMinima 0.1.4.
+
+- `src/deflate.rs` and `src/header_rle.rs` share runs of literal, length and distance code lengths across the alternative encodings of precode symbols 16–18. The final DEFLATE writer is unchanged. In debug builds the previous cost function remains an independent assertion for every computed minimum. Tests must cover runs crossing the boundary between the two trees.

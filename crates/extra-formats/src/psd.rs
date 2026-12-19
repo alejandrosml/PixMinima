@@ -5,7 +5,6 @@ use super::{
     MAX_DECODED,
     packets::{Encoding, Packetizer},
 };
-#[cfg(test)]
 use miniz_oxide::deflate::compress_to_vec_zlib;
 
 pub(super) fn detect(b: &[u8]) -> Option<&'static str> {
@@ -223,6 +222,18 @@ pub(super) fn optimize(input: &[u8], thorough: bool) -> Result<Option<Vec<u8>>, 
             best = Some(out);
         }
     }
+    // Retain method 3 only on inputs already requiring prediction support.
+    // Repack the validated predictor stream verbatim, including planar float
+    // bits. The extra fast trial needs no predictor implementation or Zopfli.
+    if thorough && u16be(c.tail) == 3 && raw.len() <= 16 * 1024 * 1024 {
+        let predicted = inflate_exact(&c.tail[2..], raw.len())?;
+        let zip = compress_to_vec_zlib(&predicted, 9);
+        if 2 + zip.len() < best.as_ref().map_or(c.tail.len(), Vec::len) {
+            let mut out = vec![0, 3];
+            out.extend(zip);
+            best = Some(out);
+        }
+    }
     if let Some(tail) = best {
         if decode(&c, &tail)?.is_none_or(|other| other != raw) {
             return Ok(None);
@@ -306,6 +317,34 @@ mod tests {
             let b = file(true, 2, depth, &method);
             let c = parse(&b).unwrap();
             assert_eq!(decode(&c, c.tail).unwrap(), Some(raw));
+        }
+    }
+    #[test]
+    fn repacks_only_existing_predicted_composites() {
+        for psb in [false, true] {
+            for depth in [8u16, 16, 32] {
+                let predicted = vec![1u8; 512 * usize::from(depth) / 8];
+                let mut tail = vec![0, 3];
+                tail.extend(compress_to_vec_zlib(&predicted, 0));
+                let input = file(psb, 256, depth, &tail);
+                let first = parse(&input).unwrap();
+                let raw = decode(&first, first.tail).unwrap().unwrap();
+                let output = optimize(&input, true).unwrap().unwrap();
+                let second = parse(&output).unwrap();
+                assert_eq!(first.prefix, second.prefix);
+                assert_eq!(u16be(second.tail), 3);
+                assert_eq!(decode(&second, second.tail).unwrap().unwrap(), raw);
+                assert_eq!(
+                    inflate_exact(&second.tail[2..], predicted.len()).unwrap(),
+                    predicted
+                );
+
+                let mut plain_zip = vec![0, 2];
+                plain_zip.extend(compress_to_vec_zlib(&raw, 0));
+                let plain = file(psb, 256, depth, &plain_zip);
+                let optimized = optimize(&plain, true).unwrap().unwrap();
+                assert_ne!(u16be(parse(&optimized).unwrap().tail), 3);
+            }
         }
     }
     #[test]

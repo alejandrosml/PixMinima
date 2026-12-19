@@ -351,6 +351,7 @@ fn frame(
         Seed,
         Enhanced(&'a [u8]),
         Classic(&'a [u8]),
+        RleOnly(&'a [u8]),
     }
     // The seed's enhanced encoding does not influence filter ranking. Run
     // it alongside the finalists but give it priority over the verified
@@ -364,6 +365,16 @@ fn frame(
             jobs.push(Job::Classic(rows));
         }
     }
+    // Default miniz sizes are a poor proxy for RLE-mode sizes on some
+    // photographs. Retry that inexpensive mode on omitted row plans, without
+    // spending another Zopfli budget. Preserve incumbent precedence on ties.
+    if bytes <= 4 * 1024 * 1024 && row_count <= 4096 {
+        for layout in layouts.iter().skip(finalists) {
+            if Some(&layout.rows) != band {
+                jobs.push(Job::RleOnly(&layout.rows));
+            }
+        }
+    }
     trials::run(&mut best, bytes, workers, jobs.len(), |i, best| {
         let rows = match jobs[i] {
             Job::Seed => {
@@ -375,11 +386,17 @@ fn frame(
                 }
                 return;
             }
-            Job::Enhanced(rows) | Job::Classic(rows) => rows,
+            Job::Enhanced(rows) | Job::Classic(rows) | Job::RleOnly(rows) => rows,
         };
         let Some(data) = samples.filtered_choices(rows) else {
             return;
         };
+        if matches!(jobs[i], Job::RleOnly(_)) {
+            if let Some(stream) = deflate_variant(&data, CompressionStrategy::RLE) {
+                keep_if_verified(best, stream, seed, samples);
+            }
+            return;
+        }
         if matches!(jobs[i], Job::Classic(_)) {
             // The upstream and enhanced parsers take different LZ77/Huffman
             // paths. Smaller chunk boundaries also change the partition search.
@@ -427,7 +444,8 @@ pub(super) fn improve(
         let samples = Samples::decode(s.header, &raw, image.palette)?;
         streams.push(frame(&original, &raw, &samples, workers, previous));
     }
-    let candidate = image.rebuild(&streams, input.len());
+    let icc = super::icc::candidate(&image);
+    let candidate = image.rebuild_with_profile(&streams, input.len(), icc.as_deref());
     Ok((candidate.len() < input.len()).then_some(candidate))
 }
 

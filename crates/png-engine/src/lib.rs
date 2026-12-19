@@ -5,6 +5,7 @@
 
 mod filters;
 mod format;
+mod icc;
 mod lossy;
 mod maximum;
 mod trials;
@@ -185,11 +186,66 @@ struct SearchResult {
     ranked: Vec<FilterTrial>,
 }
 
+// Restricted to compress_zlib_thorough, whose options are a pure function of input length.
+// Never share between files or reuse for Maximum's different settings.
+#[derive(Default)]
+struct StreamMemo(std::sync::Mutex<Vec<MemoEntry>>);
+
+struct MemoEntry {
+    raw: Box<[u8]>,
+    stream: Box<[u8]>,
+}
+
+impl StreamMemo {
+    const MAX_INPUT: usize = 512 * 1024;
+    const MAX_PAIRS: usize = 5;
+
+    fn get_or_encode(
+        &self,
+        data: &[u8],
+        encode: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<u8>, String> {
+        if data.len() > Self::MAX_INPUT {
+            return encode(data);
+        }
+        if let Ok(cache) = self.0.lock()
+            && let Some(entry) = cache.iter().find(|e| e.raw.as_ref() == data)
+        {
+            return Ok(entry.stream.to_vec());
+        }
+        // No lock across compression. Two concurrent misses are harmless.
+        let result = encode(data)?;
+        if result.len() <= Self::MAX_INPUT
+            && let Ok(mut cache) = self.0.lock()
+            && cache.len() < Self::MAX_PAIRS
+            && !cache.iter().any(|e| e.raw.as_ref() == data)
+        {
+            cache.push(MemoEntry {
+                raw: data.into(),
+                stream: result.as_slice().into(),
+            });
+        }
+        Ok(result)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SearchPolicy<'a> {
+    level: Search,
+    memo: Option<&'a StreamMemo>,
+}
+
+impl From<Search> for SearchPolicy<'_> {
+    fn from(level: Search) -> Self {
+        Self { level, memo: None }
+    }
+}
+
 fn search(
     original: &[u8],
     filtered: &[u8],
     samples: &Samples,
-    level: Search,
+    SearchPolicy { level, memo }: SearchPolicy<'_>,
     gpu: Option<&SubFilter<'_>>,
     selector: Option<&RowSelector<'_>>,
     workers: &trials::Workers<'_>,
@@ -357,7 +413,11 @@ fn search(
                     .map(Cow::Owned)
                     .unwrap_or_else(|| candidate(s)),
             };
-            if let Ok(compressed) = compress_zlib_thorough(&trial) {
+            let candidate = match memo {
+                Some(cache) => cache.get_or_encode(&trial, compress_zlib_thorough),
+                None => compress_zlib_thorough(&trial),
+            };
+            if let Ok(compressed) = candidate {
                 keep_if_verified(best, compressed, filtered, samples);
             }
         });
@@ -529,10 +589,24 @@ fn optimize_impl(
         }
         let raw = inflate(&original, stream.header.passes()?.1)?;
         let samples = Samples::decode(stream.header, &raw, image.palette)?;
+        // An 8-bit gray ramp and its indexed representation can use identical bytes.
+        // Payload bound is 5 MiB. Drop all state before moving to the next image.
+        let memo = (allow_layout_reduction
+            && level == Search::Thorough
+            && image.streams.len() == 1
+            && !image.header.interlaced
+            && image.header.color == 0
+            && image.header.depth == 8
+            && raw.len() <= StreamMemo::MAX_INPUT)
+            .then(StreamMemo::default);
+        let policy = SearchPolicy {
+            level,
+            memo: memo.as_ref(),
+        };
         let SearchResult {
             stream: best,
             ranked,
-        } = search(&original, &raw, &samples, level, gpu, selector, workers)?;
+        } = search(&original, &raw, &samples, policy, gpu, selector, workers)?;
         if image.streams.len() == 1
             && let Some(cache) = previous.as_deref_mut()
         {
@@ -541,7 +615,7 @@ fn optimize_impl(
         if allow_layout_reduction && image.streams.len() == 1 {
             // Failure to validate an optional layout only disqualifies that candidate.
             // Input validation happened above, and native candidates remain available.
-            reduced = reduce::candidate(&image, &samples, level, workers)
+            reduced = reduce::candidate(&image, &samples, policy, workers)
                 .ok()
                 .flatten();
         }
