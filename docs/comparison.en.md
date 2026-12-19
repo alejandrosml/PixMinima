@@ -2,7 +2,7 @@
 
 [Français](comparison.fr.md) · [Use PixMinima](../README.md)
 
-> These historical comparisons predate the 0.1.5 optimizations. [New results on the expanded corpus](../bench/selection/).
+> This historical benchmark predates 0.1.5. In a [separate 1,500-file test](../bench/selection/), PixMinima 0.1.5 produced 146 smaller files and 1,354 byte-identical results compared with 0.1.3. Cumulative CPU time fell by 22.1% in that run. Other applications were not retested on that corpus.
 
 On the primary collection of eleven images, PixMinima Maximum produces **1,693,165 bytes**, **2,355 bytes smaller than high-effort Chisel**. PixMinima wins on 8 individual files and Chisel wins on 3. Their median batch times are 95.42 and 57.40 seconds. Total reduction is calculated from the sum of the file sizes.
 

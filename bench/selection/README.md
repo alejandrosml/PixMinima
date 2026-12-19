@@ -2,7 +2,36 @@
 
 [Changements du moteur](../../docs/0.1.5.md) · [Constitution du corpus](CORPUS.md) · [Contrôles par format](../README.md)
 
-La comparaison porte sur la [0.1.4 locale](https://github.com/alejandrosml/PixMinima/commit/a399784171050e84b89792bc6ee1683cd8a602dc) et la 0.1.5, en mode Maximum sans perte sur CPU. Les 1 500 fichiers ont chacun une empreinte SHA-256 distincte. La 0.1.4 incorpore déjà les optimisations de la recherche JPEG et des profils ICC décrites dans les [notes de développement](../../docs/0.1.4.md). Cette référence permet d’isoler les changements intervenus ensuite. La version publique précédente était la 0.1.3.
+Le premier test compare les deux versions publiques signées. Le second compare la [0.1.4 locale](https://github.com/alejandrosml/PixMinima/commit/a399784171050e84b89792bc6ee1683cd8a602dc) à la 0.1.5, en mode Maximum sans perte sur CPU. Les 1 500 fichiers ont chacun une empreinte SHA-256 distincte. La 0.1.4 incorpore déjà les optimisations de la recherche JPEG et des profils ICC décrites dans les [notes de développement](../../docs/0.1.4.md). Cette référence permet d’isoler les changements intervenus ensuite. La version publique précédente était la 0.1.3.
+
+## Comparaison des applications signées 0.1.3 et 0.1.5
+
+Sur les 1 500 fichiers, **146 sont plus petits** avec la 0.1.5, 1 354 sont identiques octet par octet et aucun n’est plus lourd. Le gain supplémentaire atteint **11 111 octets**, soit 0,08 % du poids produit par la 0.1.3. Le temps CPU cumulé diminue de **22,07 %** sur cette campagne. Ces chiffres incluent les [changements de la 0.1.4 locale](../../docs/0.1.4.md).
+
+| Lot | Fichiers | 0.1.3 en octets | 0.1.5 en octets | Plus petits | CPU 0.1.3 (s) | CPU 0.1.5 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Validation | 250 | 1 346 353 | 1 345 612 | 29 | 183,6 | 124,0 |
+| Exploration | 1 000 | 5 334 673 | 5 331 327 | 95 | 678,6 | 448,7 |
+| Référence historique | 11 | 1 693 165 | 1 686 927 | 7 | 273,9 | 208,7 |
+| Complément historique | 6 | 146 143 | 146 143 | 0 | 49,2 | 46,5 |
+| Synthèse | 8 | 90 445 | 90 445 | 0 | 40,0 | 36,8 |
+| Couverture des formats | 20 | 12 383 | 11 693 | 1 | 0,9 | 1,0 |
+| Photos | 18 | 4 750 693 | 4 750 693 | 0 | 373,8 | 356,9 |
+| Extension ciblée RGBA | 187 | 170 918 | 170 822 | 14 | 306,1 | 262,6 |
+| **Total** | 1 500 | 13 544 773 | 13 533 662 | 146 | 1 906,1 | 1 485,4 |
+
+[Lots et durées](results/v013/summary.csv) · [Formats](results/v013/formats.csv) · [Fichiers et empreintes](results/v013/files.csv)
+
+Les gains de taille viennent de 72 PNG (10 547 octets) et 74 JPEG (564 octets). Sur le lot des 18 photos, le poids reste identique.
+
+Les deux exécutables signés ont traité les mêmes lots sur le même Mac, en mode Maximum sur CPU. Les temps CPU cumulent les secondes utilisateur et système sur l’ensemble des cœurs. Les durées écoulées des lots totalisent 994,6 s en 0.1.3 et 721,8 s en 0.1.5. Un seul passage a été effectué par version. Les commandes ont partagé la machine pendant une partie de la campagne. Les durées dépendent donc de la charge et du parallélisme. Le gain observé ne permet pas de prédire une accélération sur chaque lot.
+
+Les empreintes des **1 500 sorties du binaire signé 0.1.5** correspondent toutes à celles de la première campagne ci-dessous. Les 1 500 entrées d’origine sont restées intactes. Les SHA-256 suivants identifient les exécutables internes `Contents/Helpers/pixminima` utilisés pour ces mesures.
+
+| Version | SHA-256 de l’exécutable |
+| --- | --- |
+| [0.1.3](https://github.com/alejandrosml/PixMinima/releases/tag/v0.1.3) | `fae349fd9e9773c7ed0db105c17a620dc6513faacfb21609d7c46677535fcfbd` |
+| [0.1.5](https://github.com/alejandrosml/PixMinima/releases/tag/v0.1.5) | `8a6acaabf65d9292a8ee32358981b5789e3b5d7297d293563c3cdcabd78b1eea` |
 
 ## Résultats face à la 0.1.4
 
@@ -41,7 +70,7 @@ Les mesures ci-dessus portent sur le moteur de compression définitif avant une 
 
 [measure.py](measure.py) invoque une fois la CLI par lot, avec un dossier de sortie neuf. Le temps écoulé inclut le démarrage, la compression, les vérifications internes et les écritures. Le temps CPU cumule les temps utilisateur et système du processus. Les contrôles externes sont effectués hors chronométrage. La machine exécutait aussi des compilations et d’autres tests. Les durées de lots séparés ne permettent pas d’attribuer un changement de vitesse à une version.
 
-[compare.py](compare.py) rapproche les entrées par lot, nom et empreinte, rejette les doublons et contrôle les totaux d’octets. Une sortie doit être identique à l’entrée ou strictement plus petite et validée par [verify.py](../verify.py). Pour les PNG, les contrôles comprennent les échantillons de chaque canal, y compris les couleurs des pixels invisibles, et les métadonnées prises en charge. La comparaison échoue aussi si la 0.1.5 produit un fichier plus lourd que la 0.1.4.
+[compare.py](compare.py) rapproche les entrées par lot, nom et empreinte, rejette les doublons et contrôle les totaux d’octets. Une sortie doit être identique à l’entrée ou strictement plus petite et validée par [verify.py](../verify.py). Pour les PNG, les contrôles comprennent les échantillons de chaque canal, y compris les couleurs des pixels invisibles, et les métadonnées prises en charge. La comparaison échoue aussi si la 0.1.5 produit un fichier plus lourd que la version de référence.
 
 ## Reproduire les mesures
 
@@ -72,6 +101,15 @@ set -- "$corpus/inputs/validation" "$corpus/history/primary" "$corpus/history/ex
 ```
 
 Pour tester l’application distribuée, remplacer le second exécutable par le chemin de `PixMinima.app/Contents/Helpers/pixminima`. Les fichiers `summary.csv`, `formats.csv` et `files.csv` sont créés dans `$corpus/comparison`. Une version différente des bibliothèques d’image peut changer certaines entrées. Contrôler leurs empreintes avant de comparer deux campagnes.
+
+Pour comparer les deux versions publiques sur ces mêmes entrées, utiliser les exécutables signés avec le même script. Les variables `old` et `current` doivent désigner les deux fichiers `Contents/Helpers/pixminima` des applications correspondantes. Garder les huit lots dans `"$@"` comme dans la commande précédente.
+
+```sh
+"$python" -B bench/selection/measure.py "$old" "$corpus/public-before" stable013 "$@"
+"$python" -B bench/selection/measure.py "$current" "$corpus/public-after" final015 "$@"
+"$python" -B bench/selection/compare.py --baseline v013 \
+  "$corpus/public-before" "$corpus/public-after" "$corpus/public-comparison"
+```
 
 ## Vérifications complémentaires
 
