@@ -22,8 +22,22 @@ def write(path, rows):
         w.writerows(rows)
 
 
-def compare(data, out):
-    files, summary = [], []
+def summary(batch, baseline):
+    return {
+        "count": len(batch),
+        "original": sum(f["original"] for f in batch),
+        baseline: sum(f[baseline] for f in batch),
+        "v015": sum(f["v015"] for f in batch),
+        "saved": sum(f["saved"] for f in batch),
+        "smaller": sum(f["saved"] > 0 for f in batch),
+        "equal": sum(f["saved"] == 0 for f in batch),
+        "larger": sum(f["saved"] < 0 for f in batch),
+        "same_bytes": sum(f["same_bytes"] for f in batch),
+    }
+
+
+def compare(data, out, baseline="v014"):
+    files, groups, formats = [], [], {}
     old, new = [select(d, "fichiers.csv", s, ("lot", "fichier")) for d, s in data]
     if old.keys() != new.keys():
         raise ValueError("The two series cover different files")
@@ -35,34 +49,42 @@ def compare(data, out):
             raise ValueError(f"Duplicate or changed input: {key}")
         seen.add(sha)
         for r in (a, b):
-            if r["controle"] not in ("identical", "verified-smaller") or int(r["final"]) > int(r["initial"]):
+            original, size = int(r["initial"]), int(r["final"])
+            identical = r["sha_final"] == sha and original == size
+            reduced = r["sha_final"] != sha and 0 < size < original
+            if not ((identical and r["controle"] == "identical")
+                    or (reduced and r["controle"] == "verified-smaller")):
                 raise ValueError(f"Unverified output: {key}")
         before, after = int(a["final"]), int(b["final"])
-        files.append(dict(group=key[0], name=key[1], original=int(a["initial"]),
-                          v014=before, v015=after, saved=before-after,
-                          same_bytes=int(a["sha_final"] == b["sha_final"]),
-                          sha256=sha, sha256_v014=a["sha_final"], sha256_v015=b["sha_final"]))
+        row = {
+            "group": key[0], "name": key[1], "original": int(a["initial"]),
+            baseline: before, "v015": after, "saved": before - after,
+            "same_bytes": int(a["sha_final"] == b["sha_final"]),
+            "sha256": sha, "sha256_" + baseline: a["sha_final"], "sha256_v015": b["sha_final"],
+        }
+        files.append(row)
+        ext = Path(key[1]).suffix.lower().lstrip(".")
+        family = {"jpg": "jpeg", "apng": "png", "svgz": "svg", "tif": "tiff"}.get(ext, ext)
+        formats.setdefault(family, []).append(row)
     for group in dict.fromkeys(f["group"] for f in files):
         batch = [f for f in files if f["group"] == group]
-        row = dict(group=group, count=len(batch),
-                   original=sum(f["original"] for f in batch),
-                   v014=sum(f["v014"] for f in batch), v015=sum(f["v015"] for f in batch),
-                   saved=sum(f["saved"] for f in batch),
-                   smaller=sum(f["saved"] > 0 for f in batch), equal=sum(f["saved"] == 0 for f in batch),
-                   larger=sum(f["saved"] < 0 for f in batch),
-                   same_bytes=sum(f["same_bytes"] for f in batch))
-        for version, (directory, series) in zip(("v014", "v015"), data):
+        row = {"group": group, **summary(batch, baseline)}
+        for version, (directory, series) in zip((baseline, "v015"), data):
             time = select(directory, "temps.csv", series, ("lot",))[group,]
             cpu = select(directory, "usage.csv", series, ("lot",))[group,]
             if int(time["octets"]) != row[version]:
                 raise ValueError(f"Byte total differs in {group}")
             row[version + "_wall_s"] = time["secondes"]
             row[version + "_cpu_s"] = round(float(cpu["utilisateur"]) + float(cpu["systeme"]), 6)
-        summary.append(row)
+        groups.append(row)
         print(group, row["count"], row["saved"], "bytes saved,", row["larger"], "larger")
     out.mkdir(parents=True, exist_ok=False)
     write(out / "files.csv", files)
-    write(out / "summary.csv", summary)
+    write(out / "summary.csv", groups)
+    write(out / "formats.csv", [
+        {"format": family, **summary(batch, baseline)} for family, batch in sorted(formats.items())
+    ])
+    print("All", summary(files, baseline))
     if any(f["saved"] < 0 for f in files):
         raise SystemExit("Some outputs grew. Inspect files.csv before release.")
 
@@ -72,7 +94,9 @@ if __name__ == "__main__":
     p.add_argument("reference", type=Path)
     p.add_argument("current", type=Path)
     p.add_argument("out", type=Path)
-    p.add_argument("--before", default="ref014")
+    p.add_argument("--baseline", choices=("v013", "v014"), default="v014")
+    p.add_argument("--before", help="Reference series, defaults to stable013 or ref014")
     p.add_argument("--after", default="final015")
     args = p.parse_args()
-    compare([(args.reference, args.before), (args.current, args.after)], args.out)
+    before = args.before or ("stable013" if args.baseline == "v013" else "ref014")
+    compare([(args.reference, before), (args.current, args.after)], args.out, args.baseline)
