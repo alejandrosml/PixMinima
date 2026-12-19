@@ -54,13 +54,13 @@ fn deflate_variant(data: &[u8], strategy: CompressionStrategy) -> Option<Vec<u8>
 // Row and band probes only need a length. Reuse miniz's allocations, reset
 // the complete dictionary between probes, and stop emitting as soon as the
 // stream cannot strictly improve the incumbent. No actual output is pruned.
-struct Probe {
+pub(super) struct Probe {
     encoder: CompressorOxide,
     level: u8,
 }
 
 impl Probe {
-    fn new(level: u8) -> Self {
+    pub(super) fn new(level: u8) -> Self {
         let flags = create_comp_flags_from_zip_params(i32::from(level), 0, 0);
         Self {
             encoder: CompressorOxide::new(flags),
@@ -68,7 +68,7 @@ impl Probe {
         }
     }
 
-    fn size(&mut self, data: &[u8], limit: usize) -> usize {
+    pub(super) fn size(&mut self, data: &[u8], limit: usize) -> usize {
         self.encoder.reset();
         let mut size = 0;
         let (status, n) = compress_to_output(&mut self.encoder, data, TDEFLFlush::Finish, |part| {

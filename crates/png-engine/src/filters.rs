@@ -140,6 +140,9 @@ impl Samples {
         };
         let mut touched = Vec::<u16>::new();
         let mut probe = Vec::new();
+        // One independent DEFLATE state per sequence of row comparisons.
+        let mut estimate =
+            (strategy == Strategy::DeflateEstimate).then(|| super::maximum::Probe::new(3));
         let mut history = [0u32; 256];
         let mut history_start = 0;
         for pass in &self.passes {
@@ -193,7 +196,11 @@ impl Samples {
                                 probe.extend_from_slice(&out[out.len().saturating_sub(context)..]);
                                 probe.push(f);
                                 probe.extend_from_slice(&trial);
-                                miniz_oxide::deflate::compress_to_vec(&probe, 3).len() as u64
+                                estimate
+                                    .as_mut()
+                                    .unwrap()
+                                    .size(&probe, usize::try_from(best_score).unwrap_or(usize::MAX))
+                                    as u64
                             }
                             _ => unreachable!(),
                         };

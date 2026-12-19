@@ -6,6 +6,15 @@
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="PixMinima optimise les images sur Mac. Compression sans perte par défaut, option avec perte, résultats par fichier et code source libre.">
   <title>PixMinima · Compression d’images pour Mac</title>
+  <link rel="canonical" href="https://alejandrosml.github.io/PixMinima/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://alejandrosml.github.io/PixMinima/">
+  <meta property="og:title" content="PixMinima · Compression d’images pour Mac">
+  <meta property="og:description" content="PixMinima optimise les images sur Mac. Compression sans perte par défaut, option avec perte, résultats par fichier et code source libre.">
+  <meta property="og:image" content="https://alejandrosml.github.io/PixMinima/images/pixminima-fr.png">
+  <meta property="og:image:alt" content="La fenêtre de PixMinima présente la taille finale et le pourcentage gagné pour chaque fichier.">
+  <meta property="og:image:width" content="1520">
+  <meta property="og:image:height" content="1240">
   <link rel="icon" href="images/pixminima-icon.png">
   <link rel="stylesheet" href="site.css">
   <script type="module" src="site.js"></script>
@@ -14,14 +23,19 @@
 <div class="asml-rail"><a class="asml-portfolio" href="https://alejandrosml.github.io/?lang=fr#projects"><span class="asml-mark"><span aria-hidden="true">↖ </span>ASML</span><span data-key="portfolio">Tous les projets</span></a></div>
   <header class="mast wrap">
     <a class="wordmark" href="./" aria-label="PixMinima"><img src="images/pixminima-icon.png" width="38" height="38" alt=""><span>PixMinima</span></a>
-    <nav><a href="#formats" data-key="navFormats">Formats</a><a href="https://github.com/alejandrosml/PixMinima" data-key="source">Code source</a><label class="lang"><span class="sr-only" data-key="language">Langue</span><select id="language"><option value="auto" data-key="system">Automatique (langue du navigateur)</option></select></label></nav>
+    <nav>
+      <a href="#changes" data-key="navChanges">Nouveautés</a>
+      <a href="#formats" data-key="navFormats">Formats</a>
+      <a href="https://github.com/alejandrosml/PixMinima" data-key="source">Code source</a>
+      <label class="lang"><span class="sr-only" data-key="language">Langue</span><select id="language"><option value="auto" data-key="system">Automatique (langue du navigateur)</option></select></label>
+    </nav>
   </header>
   <main>
     <section class="hero wrap">
       <div class="lead">
         <h1 data-key="title">Compression d’images pour Mac</h1>
         <p data-key="lead">Glissez des images ou un dossier. PixMinima cherche un fichier plus léger, le vérifie et remplace l’original au même endroit. La compression est sans perte par défaut.</p>
-        <div class="actions"><a class="download" data-key="download" href="https://github.com/alejandrosml/PixMinima/releases/latest/download/PixMinima-macOS-arm64.dmg">Télécharger pour Mac</a><a class="compare" id="compare" data-key="compare" href="https://github.com/alejandrosml/PixMinima/blob/main/docs/comparison.fr.md">Voir le comparatif</a></div>
+        <div class="actions"><a class="download" data-key="download" href="https://github.com/alejandrosml/PixMinima/releases/latest/download/PixMinima-macOS-arm64.dmg">Télécharger la version stable</a><a class="compare" id="compare" data-key="compare" href="https://github.com/alejandrosml/PixMinima/blob/main/docs/comparison.fr.md">Voir le comparatif</a></div>
         <p class="req" data-key="requirements">Apple Silicon · macOS 27 Golden Gate ou ultérieur</p>
         <p class="req app-language" data-key="appLanguages">L’application Mac est disponible en français, en anglais et en espagnol.</p>
       </div>
@@ -31,6 +45,16 @@
       <article><div class="rule blue"></div><h2 data-key="fidelityTitle">Choisir la compression</h2><p data-key="fidelity">Le mode Maximum essaie davantage d’encodages. Pour autoriser une modification de l’image, activez la compression avec perte dans les réglages. Cette option est désactivée au premier lancement.</p></article>
       <article><div class="rule yellow"></div><h2 data-key="resultsTitle">Lire le résultat</h2><p data-key="results">Taille indique le poids du fichier final. Gain donne le pourcentage économisé. Cliquez sur une colonne pour classer les fichiers du lot.</p></article>
       <article><div class="rule coral"></div><h2 data-key="writeTitle">Garder la main sur les fichiers</h2><p data-key="write">Le remplacement se fait sans sauvegarde. Les réglages permettent aussi de créer des copies ou de conserver un original restaurable. Le traitement s’effectue sur le Mac.</p></article>
+    </section>
+    <section id="changes" class="changes wrap" aria-labelledby="changes-title">
+      <div>
+        <h2 id="changes-title" data-key="changesTitle">Nouveautés du moteur</h2>
+        <a class="source-version" href="https://github.com/alejandrosml/PixMinima/tree/main"><span data-key="sourceVersion">Version du code source</span> <bdi id="source-version">0.1.5</bdi> <span aria-hidden="true">↗</span></a>
+      </div>
+      <div>
+        <p data-key="adaptivePng">En mode Maximum, PixMinima adapte ses stratégies de compression aux caractéristiques de chaque PNG. Les essais et les vérifications s’effectuent sur votre Mac.</p>
+        <p data-key="lastPng">Pour certains PNG fixes, PixMinima teste aussi une version de LastPNG écrite en Rust sûr. L’application ne conserve le fichier obtenu que s’il passe les vérifications et s’il est plus léger que le meilleur résultat précédent.</p>
+      </div>
     </section>
     <section id="formats" class="formats wrap" aria-labelledby="formats-title">
       <h2 id="formats-title" data-key="formatsTitle">Formats d’image pris en charge</h2>

@@ -6,7 +6,7 @@
   "title": "Compressão de imagens para Mac",
   "description": "O PixMinima reduz o tamanho das imagens no Mac. A compressão padrão é sem perdas, com opção de compressão com perdas, resultados por arquivo e código-fonte livre.",
   "lead": "Arraste imagens ou uma pasta para o PixMinima. O app procura uma versão menor de cada arquivo, verifica o resultado e substitui o original no mesmo local. Por padrão, a compressão é sem perdas.",
-  "download": "Baixar para Mac",
+  "download": "Baixar a versão estável",
   "compare": "Ver a comparação (em inglês)",
   "requirements": "Mac com chip da Apple · macOS 27 Golden Gate ou posterior",
   "fidelityTitle": "Escolha a compressão",
@@ -36,5 +36,10 @@
   "vectorFormats": "Imagens vetoriais e ícones",
   "containerFormats": "Contêineres de imagem",
   "containerNote": "Em arquivos HEIC, HEIF, AVIF e JPEG XL, o PixMinima pode reduzir o tamanho do contêiner e manter intacto o fluxo de dados da imagem codificada.",
-  "lossyFormats": "A compressão com perdas é opcional para imagens PNG estáticas compatíveis, JPEG, GIF e WebP codificado sem perdas. Os demais formatos são otimizados sem perdas."
+  "lossyFormats": "A compressão com perdas é opcional para imagens PNG estáticas compatíveis, JPEG, GIF e WebP codificado sem perdas. Os demais formatos são otimizados sem perdas.",
+  "navChanges": "Novidades",
+  "changesTitle": "Novidades do mecanismo de compressão",
+  "sourceVersion": "Versão do código-fonte",
+  "adaptivePng": "No nível Máximo, o PixMinima adapta as estratégias de compressão às características de cada PNG. Todos os testes e verificações são feitos no seu Mac.",
+  "lastPng": "Para algumas imagens PNG sem animação, o PixMinima também testa uma versão do LastPNG escrita em Rust seguro. Só mantém o arquivo se ele passar nas verificações e ocupar menos espaço do que o melhor resultado obtido até então."
 }

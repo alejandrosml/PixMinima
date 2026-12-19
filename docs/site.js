@@ -4,6 +4,9 @@ const select = document.getElementById('language');
 const screenshot = document.getElementById('screenshot');
 const comparison = document.getElementById('compare');
 const description = document.querySelector('meta[name="description"]');
+const canonical = document.querySelector('link[rel="canonical"]').href;
+const sourceVersion = document.getElementById('source-version').textContent.trim();
+const social = property => document.querySelector('meta[property="og:' + property + '"]');
 const nodes = [...document.querySelectorAll('[data-key]')];
 const french = Object.fromEntries(nodes.map(n => [n.dataset.key, n.textContent]));
 french.alt = screenshot.alt;
@@ -29,10 +32,12 @@ async function display() {
   let lang = desired;
   if (!catalogs.has(lang)) {
     try {
-      const result = await fetch(new URL('./i18n/' + lang + '.json', import.meta.url));
+      const catalog = new URL('./i18n/' + lang + '.json', import.meta.url);
+      catalog.searchParams.set('v', sourceVersion);
+      const result = await fetch(catalog);
       if (!result.ok) throw new Error('Language unavailable');
       const words = await result.json();
-      if (Object.keys(french).some(k => typeof words[k] !== 'string' || !words[k])) throw new Error('Incomplete language');
+      if (Object.keys(french).some(k => typeof words[k] !== 'string' || !words[k].trim())) throw new Error('Incomplete language');
       catalogs.set(lang, words);
     } catch { lang = 'fr'; }
   }
@@ -45,8 +50,13 @@ async function display() {
   description.content = words.description;
   nodes.forEach(n => { n.textContent = words[n.dataset.key]; });
   systemOption.textContent = words.system;
-  screenshot.src = 'images/pixminima-' + appLang + '.png';
+  const image = 'images/pixminima-' + appLang + '.png';
+  screenshot.src = image;
   screenshot.alt = words.alt;
+  social('title').content = document.title;
+  social('description').content = words.description;
+  social('image').content = new URL(image, canonical).href;
+  social('image:alt').content = words.alt;
   comparison.href = 'https://github.com/alejandrosml/PixMinima/blob/main/docs/comparison.' + (lang === 'fr' ? 'fr' : 'en') + '.md';
 }
 

@@ -2,6 +2,8 @@
 
 [English](comparison.en.md) · [Utiliser PixMinima](../README.fr.md)
 
+> Ce comparatif historique précède les optimisations de la version 0.1.5. [Nouvelle comparaison sur un corpus élargi](../bench/selection/).
+
 Sur le lot principal de onze images, PixMinima Maximum produit **1 693 165 octets**, soit **2 355 octets de moins que Chisel à effort élevé**. Il gagne sur 8 fichiers, et Chisel sur 3. Le traitement du lot prend respectivement 95,42 et 57,40 secondes. Le gain publié est le rapport entre les octets économisés et le poids total de départ.
 
 ## Onze photos et illustrations

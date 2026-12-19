@@ -6,7 +6,7 @@
   "description": "PixMinima は Mac 用のオープンソース画像圧縮アプリです。標準では画質を保つ可逆圧縮を使います。非可逆圧縮も選択でき、ファイルごとに圧縮結果を確認できます。",
   "title": "Mac 用画像圧縮アプリ",
   "lead": "画像やフォルダをドロップすると、PixMinima がファイルをより小さくできるか試し、結果を検証して元のファイルをその場所で置き換えます。標準の可逆圧縮では画質が変わりません。",
-  "download": "Mac 版をダウンロード",
+  "download": "安定版をダウンロード",
   "compare": "圧縮結果を比較（英語）",
   "requirements": "Apple シリコン搭載 Mac · macOS 27 Golden Gate 以降",
   "fidelityTitle": "圧縮方法を選ぶ",
@@ -36,5 +36,10 @@
   "vectorFormats": "ベクター画像とアイコン",
   "containerFormats": "画像コンテナ形式",
   "containerNote": "HEIC、HEIF、AVIF、JPEG XL では、符号化された画像データをそのまま保持しながら、コンテナのサイズを小さくできる場合があります。",
-  "lossyFormats": "条件を満たす静止画の PNG、JPEG、GIF、可逆圧縮の WebP では、非可逆圧縮も選べます。その他の形式には可逆圧縮による最適化を使います。"
+  "lossyFormats": "条件を満たす静止画の PNG、JPEG、GIF、可逆圧縮の WebP では、非可逆圧縮も選べます。その他の形式には可逆圧縮による最適化を使います。",
+  "navChanges": "新機能",
+  "changesTitle": "圧縮エンジンの変更点",
+  "sourceVersion": "ソースコードのバージョン",
+  "adaptivePng": "「最大」モードでは、PixMinima が PNG 画像ごとの特性に合わせて圧縮方法を選びます。圧縮の試行と検証はすべてお使いの Mac 上で行われます。",
+  "lastPng": "一部の PNG 静止画では、安全な Rust で実装した LastPNG も試します。検証に合格し、それまでで最小のファイルよりもさらに小さくなった場合にのみ、その結果を採用します。"
 }

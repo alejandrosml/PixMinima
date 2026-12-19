@@ -4,7 +4,7 @@
   "language": "Language",
   "title": "Image compression for Mac",
   "lead": "Drop images or a folder. PixMinima searches for a smaller file, verifies it and replaces the original in place. Compression is lossless by default.",
-  "download": "Download for Mac",
+  "download": "Download stable release",
   "compare": "See the comparison",
   "requirements": "Apple silicon · macOS 27 Golden Gate or later",
   "fidelityTitle": "Choose the compression",
@@ -36,5 +36,10 @@
   "vectorFormats": "Vector images and icons",
   "containerFormats": "Image containers",
   "containerNote": "For HEIC, HEIF, AVIF and JPEG XL, PixMinima can reduce the container while keeping the encoded image stream unchanged.",
-  "lossyFormats": "Optional lossy compression is available for eligible still PNG files, JPEG, GIF and lossless WebP. All other formats use lossless optimization."
+  "lossyFormats": "Optional lossy compression is available for eligible still PNG files, JPEG, GIF and lossless WebP. All other formats use lossless optimization.",
+  "navChanges": "What’s new",
+  "changesTitle": "Compression engine updates",
+  "sourceVersion": "Source code version",
+  "adaptivePng": "In Maximum mode, PixMinima chooses compression strategies based on the characteristics of each PNG. All trials and checks run on your Mac.",
+  "lastPng": "For some still PNG images, PixMinima also tries a safe Rust implementation of LastPNG. It keeps the file only if it passes verification and is smaller than the best result so far."
 }

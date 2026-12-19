@@ -4,7 +4,7 @@
   "language": "Lingua",
   "title": "Compressione delle immagini per Mac",
   "lead": "Trascina immagini o una cartella nella finestra. PixMinima cerca una versione più leggera, la verifica e sostituisce l’originale nella stessa posizione. Per impostazione predefinita la compressione è senza perdita.",
-  "download": "Scarica per Mac",
+  "download": "Scarica la versione stabile",
   "compare": "Leggi il confronto (in inglese)",
   "requirements": "Apple Silicon · macOS 27 Golden Gate o successivo",
   "fidelityTitle": "Scegli la compressione",
@@ -36,5 +36,10 @@
   "vectorFormats": "Immagini vettoriali e icone",
   "containerFormats": "Contenitori di immagini",
   "containerNote": "Per HEIC, HEIF, AVIF e JPEG XL, PixMinima può ridurre il contenitore mantenendo intatti i dati dell’immagine codificata.",
-  "lossyFormats": "La compressione con perdita è facoltativa per i PNG statici compatibili, i JPEG, i GIF e i WebP codificati senza perdita. Gli altri formati vengono ottimizzati senza perdita."
+  "lossyFormats": "La compressione con perdita è facoltativa per i PNG statici compatibili, i JPEG, i GIF e i WebP codificati senza perdita. Gli altri formati vengono ottimizzati senza perdita.",
+  "navChanges": "Novità",
+  "changesTitle": "Novità del motore di compressione",
+  "sourceVersion": "Versione del codice sorgente",
+  "adaptivePng": "Al livello massimo, PixMinima adatta le strategie di compressione alle caratteristiche di ogni PNG. Tutte le prove e le verifiche avvengono sul tuo Mac.",
+  "lastPng": "Per alcune immagini PNG non animate, PixMinima prova anche una versione di LastPNG scritta in Rust sicuro. Conserva il file solo se supera le verifiche e occupa meno spazio del miglior risultato ottenuto fino a quel momento."
 }

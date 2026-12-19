@@ -4,7 +4,7 @@ With the default lossless setting, PixMinima keeps the smallest verified candida
 
 | Family | What the engine can change | What it checks or retains |
 | --- | --- | --- |
-| PNG, APNG | Reversible row filters, DEFLATE parsing and blocks, exact sample-depth and palette reductions where compatible, repeated animation streams | Full sample values including RGB under zero alpha, 16-bit channels, Adam7 passes, animation frame rectangles, timing and disposal. Metadata-bearing chunks constrain permissible layout changes. |
+| PNG, APNG | Reversible row filters, DEFLATE parsing and blocks, exact sample-depth and palette reductions where compatible, repeated animation streams, [adaptive LastPNG trials for selected still images](0.1.5.md#english) | Full sample values including RGB under zero alpha, 16-bit channels, Adam7 passes, animation frame rectangles, timing and disposal. Metadata-bearing chunks constrain permissible layout changes. |
 | JPEG | Huffman tables, progressive scan bands and successive refinements of existing coefficients | Visible quantized DCT blocks, quantizers, sampling geometry, components, decoded image and supported APP/COM markers. Unknown vendor, compound and signed layouts are kept. |
 | GIF | Lossless LZW re-encoding and dictionary reset choices | Each frame’s palette indices, extensions, transparency, animation timing, disposal and loop data. |
 | WebP | Lossless VP8L candidates, including lossless subframes inside an animation | Decoded RGBA for every changed frame, including RGB beneath transparency. Existing lossy VP8 image data is retained. |

@@ -406,6 +406,31 @@ fn convert(src: &Layout, dst: &Layout, original: &Samples) -> Samples {
         header: dst.h,
     }
 }
+/// Compare every sample, including the RGB components under a zero alpha.
+/// Only complete, non-interlaced frames from the corresponding images qualify.
+pub(super) fn same_pixels(
+    a: &Image<'_>,
+    pixels_a: &Samples,
+    b: &Image<'_>,
+    pixels_b: &Samples,
+) -> bool {
+    if a.header.interlaced
+        || b.header.interlaced
+        || a.header != pixels_a.header
+        || b.header != pixels_b.header
+        || a.header.width != b.header.width
+        || a.header.height != b.header.height
+    {
+        return false;
+    }
+    let (Ok(src), Ok(dst)) = (source_layout(a), source_layout(b)) else {
+        return false;
+    };
+    src.bytes_per_row().checked_mul(a.header.height) == Some(pixels_a.bytes.len())
+        && dst.bytes_per_row().checked_mul(b.header.height) == Some(pixels_b.bytes.len())
+        && equal(&src, pixels_a, &dst, pixels_b)
+}
+
 fn equal(src: &Layout, a: &Samples, dst: &Layout, b: &Samples) -> bool {
     a.bytes
         .chunks_exact(src.bytes_per_row())

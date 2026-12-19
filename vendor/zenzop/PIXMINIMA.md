@@ -12,3 +12,7 @@ PixMinima's PNG tests exercise the common zlib encoder with steady regions and t
 Changes made on 19 December 2026 for PixMinima 0.1.4.
 
 - `src/deflate.rs` and `src/header_rle.rs` share runs of literal, length and distance code lengths across the alternative encodings of precode symbols 16–18. The final DEFLATE writer is unchanged. In debug builds the previous cost function remains an independent assertion for every computed minimum. Tests must cover runs crossing the boundary between the two trees.
+
+Changes made on 20 December 2026 for PixMinima 0.1.5.
+
+- `src/squeeze.rs` compares consecutive full symbol cost tables within one block. It can reuse a previous path, symbol counts and cost only if both rounds ran with the complete match cache. The initial hash-chain round, long runs leaving gaps in the cache and any changed literal, length or distance cost force the regular computation. The logical iteration count, diversification sequence, checkpoints, stop checks and final Huffman pass are unchanged.

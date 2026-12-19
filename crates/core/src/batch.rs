@@ -135,7 +135,24 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
         } else {
             0
         };
+        // The optional scalar encoder runs after the main filter search, with
+        // one attempt in flight. Reserve its scratch space only for plausible
+        // static inputs. A large ancillary chunk may obscure the frame count.
         let frames = png_frames(header);
+        let lastpng = if effort == Effort::Maximum
+            && file_size <= 2 * MIB
+            // The encoder caps the raster without the per-row filter bytes.
+            // A 512×512 RGBA8 image is exactly at that limit.
+            && raw.saturating_sub(height) <= MIB
+            && depth == 8
+            && matches!(header[25], 2 | 6)
+            && header[28] == 0
+            && frames.is_none_or(|n| n == 1)
+        {
+            64 * MIB
+        } else {
+            0
+        };
         let animated = frames != Some(1);
         let frame_storage = if animated {
             raw.saturating_mul(frames.unwrap_or(u64::MAX))
@@ -152,7 +169,8 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
             raw.saturating_mul(factor)
                 .saturating_add(pixels.saturating_mul(8))
                 .saturating_add(frame_storage.saturating_mul(2))
-                .saturating_add(memo),
+                .saturating_add(memo)
+                .max(lastpng),
             minimum,
         )
     } else if let Some(pixels) = jpeg_pixels(header) {
@@ -376,6 +394,20 @@ mod tests {
         header.extend(kind);
         header.extend(32u32.to_be_bytes());
         header
+    }
+
+    #[test]
+    fn maximum_budgets_the_sequential_scalar_encoder() {
+        let header = png(72, 72, b"IDAT");
+        let budget = budget_units(Some(8 * GIB));
+        let maximum = admission(&header, 1024, Effort::Maximum, budget);
+        assert!(maximum >= (48 + 64) * MIB / QUANTUM);
+        let at_limit = png(512, 512, b"IDAT");
+        assert_eq!(admission(&at_limit, 1024, Effort::Maximum, budget), maximum);
+        let above_limit = png(513, 512, b"IDAT");
+        assert!(admission(&above_limit, 1024, Effort::Maximum, budget) < maximum);
+        assert!(admission(&header, 1024, Effort::Thorough, budget) < maximum);
+        assert!(admission(&png(72, 72, b"acTL"), 1024, Effort::Maximum, budget) < maximum);
     }
 
     #[test]

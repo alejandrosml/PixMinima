@@ -3,7 +3,9 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {names, preferredLanguage} from '../docs/language.mjs';
 
-test('browser preferences select Mouflon languages and regional variants', () => {
+const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+
+test('browser preferences select PixMinima languages and regional variants', () => {
   const cases = [
     [['fr-CA'], 'fr'], [['de-CH'], 'de'], [['es-MX'], 'es'], [['it-IT'], 'it'],
     [['nl-BE'], 'nl'], [['pt_BR'], 'pt'], [['pt'], 'pt'], [['pt-PT'], 'pt-PT'],
@@ -16,19 +18,66 @@ test('browser preferences select Mouflon languages and regional variants', () =>
 });
 
 test('each language covers the visible page, controls, screenshot and metadata', async () => {
-  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const html = await read('../docs/index.html');
   const keys = [...html.matchAll(/data-key="([^"]+)"/g)].map(m => m[1]);
   keys.push('alt','description');
   assert.equal(names.size, 13);
   for (const tag of names.keys()) {
-    const words = JSON.parse(await readFile(new URL('../docs/i18n/'+tag+'.json', import.meta.url), 'utf8'));
+    const words = JSON.parse(await read('../docs/i18n/'+tag+'.json'));
     assert.deepEqual(Object.keys(words).sort(), [...keys].sort(), tag);
     assert.ok(Object.values(words).every(s => typeof s === 'string' && s.trim()), tag);
+    assert.ok(words.adaptivePng.includes('PNG') && words.adaptivePng.includes('Mac'), tag);
+    assert.ok(words.lastPng.includes('LastPNG') && words.lastPng.includes('Rust'), tag);
+    assert.doesNotMatch(words.download, /\d+\.\d+\.\d+/, tag);
   }
 });
 
+test('the French fallback and link previews agree with the catalog and screenshots', async () => {
+  const html = await read('../docs/index.html');
+  const fr = JSON.parse(await read('../docs/i18n/fr.json'));
+  const canonical = 'https://alejandrosml.github.io/PixMinima/';
+  const title = 'PixMinima · ' + fr.title;
+  assert.ok(html.includes('<link rel="canonical" href="' + canonical + '">'));
+  assert.ok(html.includes('<title>' + title + '</title>'));
+  assert.ok(html.includes('<meta name="description" content="' + fr.description + '">'));
+  assert.ok(html.includes('alt="' + fr.alt + '"'));
+  for (const [, key, value] of html.matchAll(/data-key="([^"]+)"[^>]*>([^<]+)</g)) {
+    assert.equal(value, fr[key], key);
+  }
+  const graph = Object.fromEntries([...html.matchAll(/property="og:([^"]+)" content="([^"]+)"/g)]
+    .map(([, key, value]) => [key, value]));
+  assert.equal(graph.url, canonical);
+  assert.equal(graph.title, title);
+  assert.equal(graph.description, fr.description);
+  assert.equal(graph.image, canonical + 'images/pixminima-fr.png');
+  assert.equal(graph['image:alt'], fr.alt);
+  for (const tag of ['fr','en','es']) {
+    const png = await readFile(new URL('../docs/images/pixminima-' + tag + '.png', import.meta.url));
+    assert.equal(png.readUInt32BE(16), Number(graph['image:width']), tag);
+    assert.equal(png.readUInt32BE(20), Number(graph['image:height']), tag);
+  }
+});
+
+test('source notes match the workspace version and downloads follow the latest stable release', async () => {
+  const html = await read('../docs/index.html');
+  const workspace = await read('../Cargo.toml');
+  const version = workspace.match(/\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)[1];
+  const repo = 'https://github.com/alejandrosml/PixMinima';
+  const release = repo + '/releases/latest';
+  const dmg = release + '/download/PixMinima-macOS-arm64.dmg';
+  const href = selector => [...html.matchAll(/<a\b[^>]*>/g)]
+    .find(([anchor]) => anchor.includes(selector))[0].match(/href="([^"]+)"/)[1];
+  assert.equal(href('data-key="navChanges"'), '#changes');
+  const changes = html.match(/<section id="changes"[\s\S]*?<\/section>/)[0];
+  assert.ok(changes.includes('<bdi id="source-version">' + version + '</bdi>'));
+  assert.equal(href('class="source-version"'), repo + '/tree/main');
+  assert.equal(href('data-key="source"'), repo);
+  assert.equal(href('data-key="release"'), release);
+  assert.equal(href('data-key="download"'), dmg);
+  assert.equal(href('data-key="checksum"'), dmg + '.sha256');
+});
+
 test('the public format list matches the extensions accepted by the Mac app and engine', async () => {
-  const read = path => readFile(new URL(path, import.meta.url), 'utf8');
   const [html, rust, plist] = await Promise.all([
     read('../docs/index.html'), read('../crates/core/src/lib.rs'), read('../packaging/macos/Info.plist'),
   ]);

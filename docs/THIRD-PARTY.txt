@@ -77,6 +77,8 @@ itoa 1.0.19 | MIT OR Apache-2.0 | 85ad950cce8752f7, 30fefc3a7d6a0041
 jpeg-decoder 0.3.2 | MIT OR Apache-2.0 | 954f335b8baf5e1a, 497d42e498db1b8f
 keyboard-types 0.8.3 | MIT OR Apache-2.0 | 954f335b8baf5e1a, 31dbbab009f1b2e5
 kurbo 0.13.1 | Apache-2.0 OR MIT | 283ea6cc2997a1a7, 0e297345cbd90f05
+lastpng-deflate-scalar 0.6.0 | MIT | 9c58974b6ee85f29, 77949ead506e84e3
+lastpng-scalar 0.6.0 | MIT | 9c58974b6ee85f29
 libc 0.2.191 | MIT OR Apache-2.0 | 85ad950cce8752f7, c96302294382bf16
 libloading 0.8.9 | ISC | bbf1ea3140c4d068
 libm 0.2.16 | MIT | 5f5535fee8ec2ca6
@@ -5142,6 +5144,29 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---- 9c58974b6ee85f29 ----
+MIT License
+
+Copyright (c) 2026 Aleksandr Karpinskii
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ---- 9f6ffa4d4ceb839c ----
 This Font Software is licensed under the SIL Open Font License,

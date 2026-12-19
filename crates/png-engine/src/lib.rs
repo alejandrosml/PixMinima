@@ -6,6 +6,7 @@
 mod filters;
 mod format;
 mod icc;
+mod lastpng;
 mod lossy;
 mod maximum;
 mod trials;
@@ -132,6 +133,7 @@ fn regional(layouts: &[Vec<u8>], line_bytes: usize) -> Option<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(size);
     let mut probe = Vec::new();
+    let mut deflate = maximum::Probe::new(3);
     for from in (0..size).step_by(block_size) {
         let to = (from + block_size).min(size);
         let history = out.len().saturating_sub(4096);
@@ -147,7 +149,7 @@ fn regional(layouts: &[Vec<u8>], line_bytes: usize) -> Option<Vec<u8>> {
             }
             probe.truncate(context);
             probe.extend_from_slice(trial);
-            let n = miniz_oxide::deflate::compress_to_vec(&probe, 3).len();
+            let n = deflate.size(&probe, best_len);
             if n < best_len {
                 chosen = trial;
                 best_len = n;
@@ -554,10 +556,16 @@ pub fn optimize_maximum_with_rows_and_workers(
     )?;
     // The baseline has already been fully validated; an optional search that
     // cannot validate its result must never turn that success into an error.
-    Ok(maximum::improve(&best, workers, &previous)
+    let best = maximum::improve(&best, workers, &previous)
         .ok()
         .flatten()
         .filter(|v| v.len() < best.len())
+        .unwrap_or(best);
+    // Keep the original samples available even if an earlier trial chose
+    // another depth or palette. Never discard a verified winner on a tie.
+    drop(previous);
+    Ok(lastpng::improve(input, &best)
+        .filter(|candidate| candidate.len() < best.len())
         .unwrap_or(best))
 }
 

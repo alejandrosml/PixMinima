@@ -4,7 +4,7 @@
   "language": "Sprache",
   "title": "Bilder für den Mac komprimieren",
   "lead": "Ziehe Bilder oder einen Ordner ins Fenster. PixMinima sucht nach einer kleineren Datei, prüft sie und ersetzt das Original am selben Speicherort. Standardmäßig arbeitet die App verlustfrei.",
-  "download": "Für Mac laden",
+  "download": "Stabile Version laden",
   "compare": "Vergleich lesen (Englisch)",
   "requirements": "Apple Silicon · macOS 27 Golden Gate oder neuer",
   "fidelityTitle": "Komprimierung wählen",
@@ -36,5 +36,10 @@
   "vectorFormats": "Vektorgrafiken und Symbole",
   "containerFormats": "Bildcontainer",
   "containerNote": "Bei HEIC, HEIF, AVIF und JPEG XL kann PixMinima den Container verkleinern. Die kodierten Bilddaten bleiben unverändert.",
-  "lossyFormats": "Verlustbehaftete Komprimierung ist für geeignete statische PNGs, JPEGs, GIFs und verlustfrei kodierte WebP-Dateien zuschaltbar. Alle anderen Formate werden verlustfrei optimiert."
+  "lossyFormats": "Verlustbehaftete Komprimierung ist für geeignete statische PNGs, JPEGs, GIFs und verlustfrei kodierte WebP-Dateien zuschaltbar. Alle anderen Formate werden verlustfrei optimiert.",
+  "navChanges": "Neuigkeiten",
+  "changesTitle": "Neues zur Komprimierung",
+  "sourceVersion": "Version des Quellcodes",
+  "adaptivePng": "Auf der höchsten Stufe passt PixMinima die Komprimierungsverfahren an die Eigenschaften jeder PNG-Datei an. Alle Versuche und Prüfungen laufen auf deinem Mac.",
+  "lastPng": "Bei einigen nicht animierten PNG-Bildern testet PixMinima auch eine in sicherem Rust geschriebene Version von LastPNG. Die Datei wird nur übernommen, wenn sie alle Prüfungen besteht und kleiner ist als das bisher beste Ergebnis."
 }

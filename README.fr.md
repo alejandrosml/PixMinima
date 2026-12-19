@@ -1,8 +1,10 @@
 # PixMinima
 
-[English](README.md) · [Présentation du logiciel](https://alejandrosml.github.io/PixMinima/) · [Télécharger pour Mac](https://github.com/alejandrosml/PixMinima/releases) · [Comparatif](docs/comparison.fr.md) · [Nouveautés du moteur 0.1.4](docs/0.1.4.md)
+[English](README.md) · [Présentation du logiciel](https://alejandrosml.github.io/PixMinima/) · [Télécharger pour Mac](https://github.com/alejandrosml/PixMinima/releases) · [Comparatif](docs/comparison.fr.md) · [Nouveautés du moteur 0.1.5](docs/0.1.5.md)
 
 PixMinima est un logiciel libre de compression d’images pour les Mac Apple Silicon sous macOS 27 Golden Gate ou ultérieur. Glisse des images ou un dossier dans la fenêtre et clique sur **Optimiser et remplacer**. Chaque image garde son nom et son emplacement. Par défaut, PixMinima vérifie que l’image et ses métadonnées prises en charge sont préservées avant de la remplacer par un fichier plus petit. Les colonnes **Taille** et **Gain** indiquent la taille finale et le pourcentage économisé pour chaque image.
+
+**Maximum 0.1.5** choisit un effort de LastPNG en Rust sûr pour certains PNG fixes, selon les couleurs et la taille déjà obtenue. Le modèle de sélection des filtres est intégré et fonctionne hors ligne. [Mesures et protocole](bench/selection/)
 
 ![Résultats d’un lot dans la fenêtre française de PixMinima](docs/images/pixminima-fr.png)
 

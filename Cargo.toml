@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["crates/formats/vendor/smallpeg", "vendor/alloc-no-stdlib", "vendor/zenzop", "vendor/webp-rust"]
+exclude = ["crates/formats/vendor/smallpeg", "vendor/alloc-no-stdlib", "vendor/zenzop", "vendor/webp-rust", "vendor/lastpng"]
 default-members = ["crates/cli"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/alejandrosml/PixMinima"

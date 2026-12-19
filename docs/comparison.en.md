@@ -2,6 +2,8 @@
 
 [Français](comparison.fr.md) · [Use PixMinima](../README.md)
 
+> These historical comparisons predate the 0.1.5 optimizations. [New results on the expanded corpus](../bench/selection/).
+
 On the primary collection of eleven images, PixMinima Maximum produces **1,693,165 bytes**, **2,355 bytes smaller than high-effort Chisel**. PixMinima wins on 8 individual files and Chisel wins on 3. Their median batch times are 95.42 and 57.40 seconds. Total reduction is calculated from the sum of the file sizes.
 
 ## Eleven photos and illustrations

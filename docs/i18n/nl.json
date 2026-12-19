@@ -6,7 +6,7 @@
   "title": "Beeldcompressie voor de Mac",
   "description": "PixMinima verkleint afbeeldingsbestanden op de Mac. Standaard zonder kwaliteitsverlies, met een optie voor compressie met verlies en resultaten per bestand. De broncode is vrij beschikbaar.",
   "lead": "Sleep afbeeldingen of een map naar PixMinima. De app zoekt voor elk bestand een kleinere versie, controleert het resultaat en vervangt het origineel op dezelfde locatie. Standaard gebeurt dat zonder kwaliteitsverlies.",
-  "download": "Download voor Mac",
+  "download": "Stabiele versie downloaden",
   "compare": "Bekijk de vergelijking (Engels)",
   "requirements": "Mac met Apple silicon · macOS 27 Golden Gate of nieuwer",
   "fidelityTitle": "Kies de compressie",
@@ -36,5 +36,10 @@
   "vectorFormats": "Vectorafbeeldingen en pictogrammen",
   "containerFormats": "Beeldcontainers",
   "containerNote": "Bij HEIC, HEIF, AVIF en JPEG XL kan PixMinima de container verkleinen en de gecodeerde beeldgegevens ongewijzigd laten.",
-  "lossyFormats": "Compressie met verlies is optioneel voor geschikte niet-geanimeerde PNG-bestanden, JPEG, GIF en verliesvrij gecodeerde WebP-bestanden. Alle andere formaten worden zonder verlies geoptimaliseerd."
+  "lossyFormats": "Compressie met verlies is optioneel voor geschikte niet-geanimeerde PNG-bestanden, JPEG, GIF en verliesvrij gecodeerde WebP-bestanden. Alle andere formaten worden zonder verlies geoptimaliseerd.",
+  "navChanges": "Wat is er nieuw?",
+  "changesTitle": "Vernieuwingen in de compressie",
+  "sourceVersion": "Versie van de broncode",
+  "adaptivePng": "Met de instelling ‘Maximaal’ kiest PixMinima de compressiemethoden op basis van de eigenschappen van elk PNG-bestand. Alle tests en controles vinden plaats op je Mac.",
+  "lastPng": "Voor sommige PNG-afbeeldingen zonder animatie probeert PixMinima ook een versie van LastPNG die in veilige Rust-code is geschreven. PixMinima bewaart het bestand alleen als het alle controles doorstaat en kleiner is dan het beste resultaat tot dan toe."
 }

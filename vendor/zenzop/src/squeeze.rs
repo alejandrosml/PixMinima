@@ -51,6 +51,7 @@ fn get_cost_fixed(litlen: usize, dist: u16) -> f64 {
 
 /// Precomputed cost lookup tables for the stat-based cost model.
 /// Eliminates per-symbol f64 math in the inner DP loop.
+#[derive(PartialEq)]
 struct CostModel {
     /// Cost of literal byte i (entropy only).
     ll_literal: [f32; 256],
@@ -643,6 +644,12 @@ pub fn lz77_optimal<C: Cache>(
     /* Repeat statistics with each time the cost model from the previous stat
     run. */
     let mut current_iteration: u64 = 0;
+    // A cached DP round is deterministic for this block, its complete match
+    // table and the *entire* cost model. Reuse only the immediately preceding
+    // such round. The initial hash-chain round may take a long-run shortcut
+    // and is deliberately never reused. Keep all logical iterations so that
+    // patience, randomization, checkpoints and the final pass remain identical.
+    let mut previous_round = None;
     let mut iterations_without_improvement: u64 = 0;
     loop {
         match stop.check() {
@@ -665,29 +672,40 @@ pub fn lz77_optimal<C: Cache>(
         // After the first iteration populates the match cache, skip hash chain
         // updates on subsequent iterations if the cache has complete sublen data.
         let skip_hash = current_iteration > 0 && lmc.is_sublen_complete();
-        // Run DP forward pass + trace without building an Lz77Store.
-        // Frequencies and block cost are computed directly from the path.
-        get_best_lengths(
-            lmc,
-            in_data,
-            instart,
-            inend,
-            |a, b| cost_model.cost(a, b),
-            &mut h,
-            &mut costs,
-            &mut length_array,
-            &mut dist_array,
-            &mut sublen,
-            skip_hash,
-        );
-        trace(inend - instart, &length_array, &dist_array, &mut path_buf);
-        let (ll_freq, d_freq) = compute_frequencies_from_path(in_data, instart, &path_buf);
-        let cost = calculate_block_cost_from_frequencies(
-            &ll_freq,
-            &d_freq,
-            enhanced,
-            &mut huffman_scratch,
-        );
+        let repeated = previous_round
+            .as_ref()
+            .filter(|(model, _)| skip_hash && *model == cost_model);
+        let (ll_freq, d_freq, cost) = if let Some((_, result)) = repeated {
+            // path_buf has not been touched since that exact table won.
+            *result
+        } else {
+            // Run DP forward pass + trace without building an Lz77Store.
+            // Frequencies and block cost are computed directly from the path.
+            get_best_lengths(
+                lmc,
+                in_data,
+                instart,
+                inend,
+                |a, b| cost_model.cost(a, b),
+                &mut h,
+                &mut costs,
+                &mut length_array,
+                &mut dist_array,
+                &mut sublen,
+                skip_hash,
+            );
+            trace(inend - instart, &length_array, &dist_array, &mut path_buf);
+            let (ll_freq, d_freq) = compute_frequencies_from_path(in_data, instart, &path_buf);
+            let cost = calculate_block_cost_from_frequencies(
+                &ll_freq,
+                &d_freq,
+                enhanced,
+                &mut huffman_scratch,
+            );
+            let result = (ll_freq, d_freq, cost);
+            previous_round = skip_hash.then_some((cost_model, result));
+            result
+        };
 
         if cost < bestcost {
             iterations_without_improvement = 0;

@@ -6,7 +6,7 @@
   "description": "PixMinima 是一款适用于 Mac 的开源图像压缩工具。默认使用无损压缩，也可手动开启有损压缩，并可查看每个文件的压缩结果。",
   "title": "适用于 Mac 的图像压缩工具",
   "lead": "将图像或文件夹拖入窗口。PixMinima 会尝试减小文件体积，验证结果后在原位置替换文件。默认使用无损压缩。",
-  "download": "下载 Mac 版",
+  "download": "下载稳定版",
   "compare": "查看压缩效果对比（英语）",
   "requirements": "搭载 Apple 芯片的 Mac · macOS 27 Golden Gate 或更高版本",
   "fidelityTitle": "选择压缩方式",
@@ -36,5 +36,10 @@
   "vectorFormats": "矢量图像与图标",
   "containerFormats": "图像容器",
   "containerNote": "对于 HEIC、HEIF、AVIF 和 JPEG XL，PixMinima 可以在保留原有图像编码数据流的同时减小容器体积。",
-  "lossyFormats": "符合条件的静态 PNG 图像、JPEG、GIF 和无损 WebP 可以选择有损压缩。其他所有格式均采用无损优化。"
+  "lossyFormats": "符合条件的静态 PNG 图像、JPEG、GIF 和无损 WebP 可以选择有损压缩。其他所有格式均采用无损优化。",
+  "navChanges": "新增功能",
+  "changesTitle": "压缩引擎更新",
+  "sourceVersion": "源代码版本",
+  "adaptivePng": "在“最高”模式下，PixMinima 会根据每张 PNG 图像的特点选择压缩策略。所有压缩尝试和验证都在你的 Mac 上完成。",
+  "lastPng": "对于部分静态 PNG 图像，PixMinima 还会尝试使用安全 Rust 代码实现的 LastPNG 版本。只有新文件通过验证，且比之前的最佳结果更小，PixMinima 才会保留它。"
 }

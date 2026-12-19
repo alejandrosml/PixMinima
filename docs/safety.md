@@ -14,6 +14,8 @@ The audit applies to the locked, active configuration. Rust’s precompiled stan
 
 The local JPEG backend is derived from smallpeg and extends its coefficient-preserving scan planner. Brotli uses a local subset of alloc-no-stdlib. The unused C allocator callbacks and raw-pointer destructor are removed, so the remaining allocator traits can pass the same compiler audit. The Zenzop fork also fixes reuse of incomplete match caches in DEFLATE and prevents a second compression attempt while unwinding. The webp-rust fork keeps the VP8L encoder subset and reuses equivalent parsing work. Upstream attribution and license notices accompany all four local forks. [WebP fork](../vendor/webp-rust/src/lib.rs) · [JPEG fork](../crates/formats/vendor/smallpeg/README.md) · [Allocator fork](../vendor/alloc-no-stdlib/README.md) · [Zenzop changes](../vendor/zenzop/PIXMINIMA.md)
 
+The [scalar LastPNG port](../vendor/lastpng/) and its local DEFLATE library are in the standard audit. Both forbid unsafe code. Production uses the embedded weights, portable Rust filters, initialized buffers and a Rust CRC. No upstream C or Pillow interface is included. [Candidate limits and checks](0.1.5.md#english)
+
 ## Hardware selection
 
 A batch snapshots available system memory. The scheduler estimates workspace from file size, dimensions, animation and effort, and admits up to eight workers against half the reported available RAM with a 12 GiB ceiling on the estimate. Images whose structure is hard to size receive larger reservations. A single job can still run on a smaller host. Actual memory depends on the codec and the image. [Platform validation](portability.md)
