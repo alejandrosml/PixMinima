@@ -1,0 +1,17 @@
+[package]
+name = "photo-labels"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[[bin]]
+name = "labels"
+path = "labels.rs"
+[dependencies]
+lastpng-deflate-scalar = { path = "../../../vendor/lastpng/deflate", features = ["internals"] }
+zenzop = { path = "../../../vendor/zenzop", default-features = false }
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+
+[[bin]]
+name = "rows"
+path = "rows.rs"

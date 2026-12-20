@@ -9,6 +9,8 @@ mod icc;
 mod lastpng;
 mod lossy;
 mod maximum;
+mod photo;
+mod photo_features;
 mod trials;
 pub use lossy::optimize_lossy;
 mod reduce;
@@ -54,6 +56,11 @@ fn inflate(data: &[u8], size: usize) -> Result<Vec<u8>, String> {
 /// Compress arbitrary bytes into a zlib stream using the thorough Rust DEFLATE
 /// search. Container writers verify their own reconstructed samples or payload.
 pub fn compress_zlib_thorough(data: &[u8]) -> Result<Vec<u8>, String> {
+    let baseline = zopfli_thorough(data)?;
+    Ok(photo::alternate(data, baseline.len()).unwrap_or(baseline))
+}
+
+fn zopfli_thorough(data: &[u8]) -> Result<Vec<u8>, String> {
     let iterations = if data.len() <= 256 * 1024 {
         15
     } else if data.len() <= 4 * 1024 * 1024 {
@@ -188,7 +195,7 @@ struct SearchResult {
     ranked: Vec<FilterTrial>,
 }
 
-// Restricted to compress_zlib_thorough, whose options are a pure function of input length.
+// Restricted to zopfli_thorough, whose options are a pure function of input length.
 // Never share between files or reuse for Maximum's different settings.
 #[derive(Default)]
 struct StreamMemo(std::sync::Mutex<Vec<MemoEntry>>);
@@ -416,8 +423,8 @@ fn search(
                     .unwrap_or_else(|| candidate(s)),
             };
             let candidate = match memo {
-                Some(cache) => cache.get_or_encode(&trial, compress_zlib_thorough),
-                None => compress_zlib_thorough(&trial),
+                Some(cache) => cache.get_or_encode(&trial, zopfli_thorough),
+                None => zopfli_thorough(&trial),
             };
             if let Ok(compressed) = candidate {
                 keep_if_verified(best, compressed, filtered, samples);

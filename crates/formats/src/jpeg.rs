@@ -213,7 +213,75 @@ pub(crate) fn optimize(data: &[u8], thorough: bool) -> Result<Vec<u8>, String> {
     )
 }
 
+fn limits_for(data: &[u8], frame: &Frame<'_>) -> Result<Option<smallpeg::Limits>, String> {
+    if frame.keep_original {
+        return Ok(None);
+    }
+    let Some(info) = smallpeg::jpeg_info(data) else {
+        return Ok(None);
+    };
+    if u64::from(info.width) * u64::from(info.height) > MAX_PIXELS as u64 {
+        return Err("JPEG exceeds pixel limit".into());
+    }
+    Ok(Some(
+        smallpeg::Limits::default()
+            .max_pixels(MAX_PIXELS as u64)
+            .max_scans(96),
+    ))
+}
+
 pub(crate) fn optimize_maximum(data: &[u8]) -> Result<Vec<u8>, String> {
+    let before = inspect(data)?;
+    let Some(limits) = limits_for(data, &before)? else {
+        return Ok(data.to_vec());
+    };
+
+    // Price every delivered stream after DHT compaction. Only the shortest
+    // needs to be decoded again. A failed verification replays the independent
+    // legacy paths so a bad optional candidate cannot hide a valid runner-up.
+    let mut best = None::<Vec<u8>>;
+    let mut consider = |file: &[u8], frame: &Frame<'_>| {
+        let cap = best.as_ref().map_or(data.len(), Vec::len);
+        // No packing operation removes anything outside the DHT segments.
+        let removable = frame
+            .tables
+            .iter()
+            .map(|(range, _)| range.len())
+            .sum::<usize>();
+        if file.len().saturating_sub(removable) < cap
+            && let Ok(compact) = compact_tables(file, frame)
+            && compact.len() < cap
+        {
+            best = Some(compact);
+        }
+    };
+    consider(data, &before);
+    let supported = smallpeg::visit_jpeg_candidates_with(data, &limits, |file| {
+        if let Ok(frame) = inspect(&file) {
+            consider(&file, &frame);
+        }
+    });
+    let Some(candidate) = best.filter(|_| supported.is_some()) else {
+        return Ok(data.to_vec());
+    };
+    verified_maximum(data, &before, candidate, &limits)
+}
+
+fn verified_maximum(
+    data: &[u8],
+    before: &Frame<'_>,
+    candidate: Vec<u8>,
+    limits: &smallpeg::Limits,
+) -> Result<Vec<u8>, String> {
+    if verify(data, before, &candidate, limits).is_ok() {
+        Ok(candidate)
+    } else {
+        drop(candidate);
+        independent_maximum(data)
+    }
+}
+
+fn independent_maximum(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut best = optimize(data, true)?;
     if let Ok(candidate) = encode(data, smallpeg::optimize_jpeg_maximum_with)
         && candidate.len() < best.len()
@@ -235,18 +303,9 @@ fn encode(
     optimizer: fn(&[u8], &smallpeg::Limits) -> Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
     let before = inspect(data)?;
-    if before.keep_original {
-        return Ok(data.to_vec());
-    }
-    let Some(info) = smallpeg::jpeg_info(data) else {
+    let Some(limits) = limits_for(data, &before)? else {
         return Ok(data.to_vec());
     };
-    if u64::from(info.width) * u64::from(info.height) > MAX_PIXELS as u64 {
-        return Err("JPEG exceeds pixel limit".into());
-    }
-    let limits = smallpeg::Limits::default()
-        .max_pixels(MAX_PIXELS as u64)
-        .max_scans(96);
     let Some(proposed) = optimizer(data, &limits) else {
         return Ok(data.to_vec());
     };
@@ -258,7 +317,17 @@ fn encode(
     if candidate.len() >= data.len() {
         return Ok(data.to_vec());
     }
-    let after = inspect(&candidate)?;
+    verify(data, &before, &candidate, &limits)?;
+    Ok(candidate)
+}
+
+fn verify(
+    data: &[u8],
+    before: &Frame<'_>,
+    candidate: &[u8],
+    limits: &smallpeg::Limits,
+) -> Result<(), String> {
+    let after = inspect(candidate)?;
     if before.metadata != after.metadata
         || before.quantization != after.quantization
         || before.layout != after.layout
@@ -267,13 +336,13 @@ fn encode(
     }
     // The emitter works on unmodified quantized DCT coefficients. Verify its
     // output as pixels with a separate decoder compiled in portable, safe Rust.
-    if !smallpeg::same_coefficients(data, &candidate, &limits) {
+    if !smallpeg::same_coefficients(data, candidate, limits) {
         return Err("JPEG quantized coefficients changed".into());
     }
-    if decode(data)? != decode(&candidate)? {
+    if decode(data)? != decode(candidate)? {
         return Err("JPEG pixels changed".into());
     }
-    Ok(candidate)
+    Ok(())
 }
 
 pub(crate) fn optimize_lossy(data: &[u8], thorough: bool) -> Result<Option<Vec<u8>>, String> {
@@ -389,6 +458,83 @@ mod tests {
         assert!(corrupted.unwrap_err().contains("metadata"));
         source.extend_from_slice(b"attached second object");
         assert_eq!(optimize_maximum(&source).unwrap(), source);
+    }
+
+    #[test]
+    fn combined_search_includes_all_historical_candidates_and_checks_mixed_scans() {
+        let limits = smallpeg::Limits::default().max_scans(96);
+        for src in [
+            include_bytes!("../tests/fixtures/progressive-search.jpg").as_slice(),
+            include_bytes!("../tests/fixtures/requantize.jpg").as_slice(),
+            include_bytes!("../tests/fixtures/striped.jpg").as_slice(),
+        ] {
+            let frame = inspect(src).unwrap();
+            let mut candidates = Vec::new();
+            smallpeg::visit_jpeg_candidates_with(src, &limits, |f| candidates.push(f)).unwrap();
+            for candidate in &candidates {
+                let compact = compact_tables(candidate, &inspect(candidate).unwrap()).unwrap();
+                verify(src, &frame, &compact, &limits).unwrap();
+            }
+            for f in [
+                smallpeg::optimize_jpeg_baseline_with,
+                smallpeg::optimize_jpeg_with,
+                smallpeg::optimize_jpeg_maximum_with,
+                smallpeg::optimize_jpeg_extra_with,
+            ] {
+                if let Some(old) = f(src, &limits) {
+                    assert!(candidates.contains(&old));
+                }
+            }
+            assert!(
+                optimize_maximum(src).unwrap().len() <= independent_maximum(src).unwrap().len()
+            );
+        }
+    }
+
+    #[test]
+    fn hybrid_round_trips_odd_dimensions_and_corruption_retries_independent_plans() {
+        let limits = smallpeg::Limits::default().max_scans(96);
+        let mut source = include_bytes!("../tests/fixtures/progressive-search.jpg").to_vec();
+        // Trim one displayed row and column while keeping the full MCU grid.
+        let sof = source.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        source[sof + 6] -= 1;
+        source[sof + 8] -= 1;
+        let before = inspect(&source).unwrap();
+        let mut candidates = Vec::new();
+        smallpeg::visit_jpeg_candidates_with(&source, &limits, |f| candidates.push(f)).unwrap();
+        // Sequential + 2 ordinary + 3 sampled + 1 mixed progressive script.
+        assert_eq!(candidates.len(), 7);
+        let mut hybrid = candidates.pop().unwrap();
+        verify(&source, &before, &hybrid, &limits).unwrap();
+        let again = optimize_maximum(&hybrid).unwrap();
+        assert!(again.len() <= hybrid.len());
+        verify(&source, &before, &again, &limits).unwrap();
+
+        hybrid.splice(2..2, [0xff, 0xfe, 0x00, 0x03, b'!']);
+        assert!(verify(&source, &before, &hybrid, &limits).is_err());
+        let retried = verified_maximum(&source, &before, hybrid, &limits).unwrap();
+        assert_eq!(retried, independent_maximum(&source).unwrap());
+        verify(&source, &before, &retried, &limits).unwrap();
+    }
+
+    #[test]
+    fn combined_search_retains_protected_files_and_no_results_on_invalid_input() {
+        let source = striped_jpeg();
+        let mut protected = source[..2].to_vec();
+        protected.extend_from_slice(b"\xff\xed\x00\x10Photoshop 3.0\0");
+        protected.extend_from_slice(&source[2..]);
+        assert_eq!(optimize_maximum(&protected).unwrap(), protected);
+        let limits = smallpeg::Limits::default().max_pixels(1);
+        assert!(smallpeg::visit_jpeg_candidates_with(&source, &limits, |_| panic!()).is_none());
+        let truncated = &source[..source.len() / 2];
+        assert!(
+            smallpeg::visit_jpeg_candidates_with(
+                truncated,
+                &smallpeg::Limits::default(),
+                |_| panic!()
+            )
+            .is_none()
+        );
     }
 
     #[test]

@@ -1,10 +1,10 @@
 # PixMinima
 
-[Français](README.fr.md) · [Project website](https://alejandrosml.github.io/PixMinima/) · [Download for Mac](https://github.com/alejandrosml/PixMinima/releases) · [Comparison](docs/comparison.en.md) · [Compression changes in 0.1.5](docs/0.1.5.md)
+[Français](README.fr.md) · [Project website](https://alejandrosml.github.io/PixMinima/) · [Download for Mac](https://github.com/alejandrosml/PixMinima/releases) · [Comparison](docs/comparison.en.md) · [Compression changes in 0.1.6](docs/0.1.6.md)
 
 PixMinima is a free, local image optimizer for Apple silicon Macs running macOS 27 Golden Gate or later. Drop images or folders into the window and choose **Optimize and replace**. Each original stays in its folder under the same name. By default PixMinima verifies that the image and its supported metadata have been preserved before replacing it with a smaller file. The table shows the final **Size** and the percentage under **Savings** for every file.
 
-**Maximum 0.1.5** selects a safe Rust LastPNG trial for eligible still PNGs based on the colors and the current file size. The embedded filter selection model works offline. [Measurements and methods](bench/selection/)
+**Maximum 0.1.6** reuses work across JPEG scan plans and runs a new local neural network to rank the initial reversible filters for large PNG photos. The same model can suggest extra DEFLATE trials for seven other formats. [Measurements and methods](bench/photo/) · [Earlier LastPNG integration](bench/selection/)
 
 ![The PixMinima results window in English](docs/images/pixminima-en.png)
 

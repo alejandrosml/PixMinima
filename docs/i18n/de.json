@@ -40,6 +40,7 @@
   "navChanges": "Neuigkeiten",
   "changesTitle": "Neues zur Komprimierung",
   "sourceVersion": "Version des Quellcodes",
-  "adaptivePng": "Auf der höchsten Stufe passt PixMinima die Komprimierungsverfahren an die Eigenschaften jeder PNG-Datei an. Alle Versuche und Prüfungen laufen auf deinem Mac.",
+  "jpegSearch": "Auf der höchsten Stufe nutzt PixMinima beim Vergleich verschiedener JPEG-Kodierungen bereits berechnete Ergebnisse erneut.",
+  "adaptivePng": "Bei manchen großen PNG-Fotos hilft ein neuronales Netz auf deinem Mac, vor der Komprimierung geeignete umkehrbare Filter auszuwählen.",
   "lastPng": "Bei einigen nicht animierten PNG-Bildern testet PixMinima auch eine in sicherem Rust geschriebene Version von LastPNG. Die Datei wird nur übernommen, wenn sie alle Prüfungen besteht und kleiner ist als das bisher beste Ergebnis."
 }

@@ -13,7 +13,7 @@ pub use optimize::{
     optimize_jpeg_baseline_with, optimize_jpeg_extra_with, optimize_jpeg_maximum_with,
     optimize_jpeg_with,
 };
-pub use optimize::{requantize_jpeg_with, same_coefficients};
+pub use optimize::{requantize_jpeg_with, same_coefficients, visit_jpeg_candidates_with};
 
 fn ceil_div(a: usize, b: usize) -> usize {
     a.div_ceil(b)

@@ -40,6 +40,7 @@
   "navChanges": "Wat is er nieuw?",
   "changesTitle": "Vernieuwingen in de compressie",
   "sourceVersion": "Versie van de broncode",
-  "adaptivePng": "Met de instelling ‘Maximaal’ kiest PixMinima de compressiemethoden op basis van de eigenschappen van elk PNG-bestand. Alle tests en controles vinden plaats op je Mac.",
+  "jpegSearch": "Met de instelling ‘Maximaal’ hergebruikt PixMinima berekeningen bij het vergelijken van verschillende JPEG-coderingen.",
+  "adaptivePng": "Bij sommige grote PNG-foto’s helpt een neuraal netwerk op je Mac om te kiezen welke omkeerbare filters vóór de compressie worden toegepast.",
   "lastPng": "Voor sommige PNG-afbeeldingen zonder animatie probeert PixMinima ook een versie van LastPNG die in veilige Rust-code is geschreven. PixMinima bewaart het bestand alleen als het alle controles doorstaat en kleiner is dan het beste resultaat tot dan toe."
 }

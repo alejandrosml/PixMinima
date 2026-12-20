@@ -26,6 +26,8 @@ test('each language covers the visible page, controls, screenshot and metadata',
     const words = JSON.parse(await read('../docs/i18n/'+tag+'.json'));
     assert.deepEqual(Object.keys(words).sort(), [...keys].sort(), tag);
     assert.ok(Object.values(words).every(s => typeof s === 'string' && s.trim()), tag);
+    assert.ok(words.jpegSearch.includes('JPEG') && words.jpegSearch.includes('PixMinima'), tag);
+    assert.doesNotMatch(words.jpegSearch + words.adaptivePng, /[%％]/, tag);
     assert.ok(words.adaptivePng.includes('PNG') && words.adaptivePng.includes('Mac'), tag);
     assert.ok(words.lastPng.includes('LastPNG') && words.lastPng.includes('Rust'), tag);
     assert.doesNotMatch(words.download, /\d+\.\d+\.\d+/, tag);
@@ -70,6 +72,9 @@ test('source notes match the workspace version and downloads follow the latest s
   assert.equal(href('data-key="navChanges"'), '#changes');
   const changes = html.match(/<section id="changes"[\s\S]*?<\/section>/)[0];
   assert.ok(changes.includes('<bdi id="source-version">' + version + '</bdi>'));
+  for (const key of ['jpegSearch', 'adaptivePng', 'lastPng']) {
+    assert.ok(changes.includes('data-key="' + key + '"'), key);
+  }
   assert.equal(href('class="source-version"'), repo + '/tree/main');
   assert.equal(href('data-key="source"'), repo);
   assert.equal(href('data-key="release"'), release);

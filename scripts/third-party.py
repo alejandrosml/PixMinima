@@ -127,6 +127,20 @@ def main():
     key = hashlib.sha256(font.encode()).hexdigest()[:16]
     texts[key] = font
     records.append(f'Barlow font | OFL-1.1 | {key}')
+    flowers = """TF Flowers, collected by TensorFlow from photographs by Flickr contributors.
+The images are licensed under Creative Commons Attribution 2.0 Generic.
+https://creativecommons.org/licenses/by/2.0/
+
+PixMinima used RGB strips from 400 photographs for training and 200 for
+testing its local DEFLATE cost estimator. No photographs are distributed.
+The original archive lists the photographers in flower_photos/LICENSE.txt.
+https://storage.googleapis.com/download.tensorflow.org/example_images/flower_photos.tgz
+
+Per-image credits, source links and checksums for this selection are in
+https://github.com/alejandrosml/PixMinima/blob/main/bench/photo/model/sources.csv"""
+    key = hashlib.sha256(flowers.encode()).hexdigest()[:16]
+    texts[key] = flowers
+    records.append(f'TF Flowers photographs | CC-BY-2.0 | {key}')
     output = ['Third-party notices for the standard PixMinima macOS distribution',
               'Includes production and build dependencies. Identical notice texts are printed once.',
               '', *records, '']

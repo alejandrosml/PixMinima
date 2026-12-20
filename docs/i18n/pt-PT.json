@@ -40,6 +40,7 @@
   "navChanges": "Novidades",
   "changesTitle": "Novidades do motor de compressão",
   "sourceVersion": "Versão do código-fonte",
-  "adaptivePng": "No nível Máximo, o PixMinima adapta as estratégias de compressão às características de cada PNG. Todos os testes e verificações são feitos no seu Mac.",
+  "jpegSearch": "No nível Máximo, o PixMinima reutiliza cálculos ao comparar diferentes codificações JPEG.",
+  "adaptivePng": "Em algumas fotografias PNG de grandes dimensões, uma rede neuronal que funciona no seu Mac ajuda a escolher os filtros reversíveis a aplicar antes da compressão.",
   "lastPng": "Para algumas imagens PNG sem animação, o PixMinima experimenta também uma versão do LastPNG escrita em Rust seguro. Só guarda o ficheiro se este passar nas verificações e ocupar menos espaço do que o melhor resultado obtido até então."
 }

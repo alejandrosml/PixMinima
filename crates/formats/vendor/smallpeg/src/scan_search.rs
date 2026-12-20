@@ -20,8 +20,8 @@ const MAXIMUM_CUTS: &[usize] = &[
 ];
 const LEVELS: usize = crate::symbols::dense_cost::LEVELS;
 
-#[derive(Clone, Copy)]
-struct Band {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Band {
     start: usize,
     end: usize,
     level: u8,
@@ -240,7 +240,21 @@ pub(super) fn plan(
     if order.len() < 32 {
         return None;
     }
-    let tables = comps.iter().map(|c| c.table_class).max()? + 1;
+    ac_plan(
+        sparse,
+        groups,
+        &dc_plan(comps, order),
+        &mut HistogramCache::default(),
+    )
+}
+
+pub(super) struct DcPlan {
+    first: Vec<ScanSpec>,
+    refinements: u8,
+}
+
+pub(super) fn dc_plan(comps: &[Component], order: &[(usize, usize)]) -> DcPlan {
+    let tables = comps.iter().map(|c| c.table_class).max().unwrap_or(0) + 1;
     let mut dc_best = (u64::MAX, 0, Vec::new());
     for level in 0..=4 {
         let mut f = vec![[0; 256]; tables];
@@ -259,16 +273,37 @@ pub(super) fn plan(
     let (dc_cost, dc_level, dc_freq) = dc_best;
     let (separate_cost, separate) = separate_dc(comps);
     let independent_dc = separate_cost < dc_cost && comps.len() > 1;
+    if independent_dc {
+        DcPlan {
+            first: separate,
+            refinements: 0,
+        }
+    } else {
+        DcPlan {
+            first: vec![DcFirst {
+                al: dc_level,
+                freqs: dc_freq,
+            }],
+            refinements: dc_level,
+        }
+    }
+}
+
+// One image only. Each of the three plans is capped at 96 scans.
+pub(super) type HistogramCache = std::collections::HashMap<(usize, Band), [u32; 256]>;
+
+pub(super) fn ac_plan(
+    sparse: &[SparseAc],
+    groups: Option<usize>,
+    dc: &DcPlan,
+    cache: &mut HistogramCache,
+) -> Option<Vec<ScanSpec>> {
     let mut selected: Vec<_> = sparse
         .iter()
         .enumerate()
         .flat_map(|(ci, ac)| bands(ac, groups).into_iter().map(move |s| (ci, s)))
         .collect();
-    let dc_count = if independent_dc {
-        separate.len()
-    } else {
-        1 + usize::from(dc_level)
-    };
+    let dc_count = dc.first.len() + usize::from(dc.refinements);
     if selected.len() + dc_count > 96 {
         return None;
     }
@@ -282,16 +317,11 @@ pub(super) fn plan(
             b.start,
         )
     });
-    let mut scans = if independent_dc {
-        separate
-    } else {
-        vec![DcFirst {
-            al: dc_level,
-            freqs: dc_freq,
-        }]
-    };
+    let mut scans = dc.first.clone();
     for (ci, b) in selected {
-        let (freq, _) = statistics(&sparse[ci], b);
+        let freq = *cache
+            .entry((ci, b))
+            .or_insert_with(|| statistics(&sparse[ci], b).0);
         let Band {
             start: ss,
             end: se,
@@ -316,10 +346,8 @@ pub(super) fn plan(
             }
         });
     }
-    if !independent_dc {
-        for al in (0..dc_level).rev() {
-            scans.push(DcRefine { al });
-        }
+    for al in (0..dc.refinements).rev() {
+        scans.push(DcRefine { al });
     }
     Some(scans)
 }

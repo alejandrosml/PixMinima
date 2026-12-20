@@ -160,6 +160,23 @@ pub(crate) fn sparse_ac(c: &Component) -> SparseAc {
     SparseAc { offsets, entries }
 }
 
+// The CSR entries for each block are already in strict spectral order.
+// Only walk the requested sub-slice, including in the correction-bit pass.
+#[inline]
+fn band(entries: &[(u8, i16)], ss: usize, se: usize) -> &[(u8, i16)] {
+    let start = if ss == 1 {
+        0
+    } else {
+        entries.partition_point(|&(k, _)| usize::from(k) < ss)
+    };
+    let tail = &entries[start..];
+    if se == 63 {
+        tail
+    } else {
+        &tail[..tail.partition_point(|&(k, _)| usize::from(k) <= se)]
+    }
+}
+
 /// Sparse equivalent of `for_each_ac_band_symbol`: same symbol stream,
 /// but touches only nonzero coefficients.
 pub(crate) fn for_each_ac_band_symbol_sparse(
@@ -183,14 +200,11 @@ pub(crate) fn for_each_ac_band_symbol_sparse(
         };
     }
     for w in s.offsets.windows(2) {
-        let ents = &s.entries[w[0] as usize..w[1] as usize];
+        let ents = band(&s.entries[w[0] as usize..w[1] as usize], ss, se);
         let mut last = ss - 1; // position of last emitted nonzero
         let mut first = true;
         for &(kp, v) in ents {
             let k = kp as usize;
-            if k < ss || k > se {
-                continue;
-            }
             let mag = ((v as i32).unsigned_abs() >> al) as i32;
             if mag == 0 {
                 continue;
@@ -250,32 +264,22 @@ pub(crate) fn for_each_ac_refine_symbol_sparse(
             }
         };
     }
-    // Scratch buffers reused across blocks (cleared per block).
-    let mut ents: Vec<(usize, i32)> = Vec::with_capacity(64);
     let mut corr: Vec<u16> = Vec::with_capacity(64);
     for w in s.offsets.windows(2) {
-        ents.clear();
-        ents.extend(
-            s.entries[w[0] as usize..w[1] as usize]
-                .iter()
-                .filter(|&&(k, _)| (k as usize) >= ss && (k as usize) <= se)
-                .map(|&(k, v)| (k as usize, v as i32)),
-        );
-        let mut last_sig: Option<usize> = None;
-        for &(k, v) in &ents {
-            let a = v.unsigned_abs();
-            if (a >> hi) == 0 && (a >> al) != 0 {
-                last_sig = Some(k);
-            }
-        }
-        let tail_from = match last_sig {
-            None => ss,
-            Some(ls) => {
+        let entries = band(&s.entries[w[0] as usize..w[1] as usize], ss, se);
+        // New coefficients have exactly one bit left after this shift.
+        let last_sig = entries
+            .iter()
+            .rposition(|&(_, v)| v.unsigned_abs() >> al == 1);
+        let tail = match last_sig {
+            None => entries,
+            Some(i) => {
                 flush_eobrun!();
                 let mut run = 0u32;
                 corr.clear();
                 let mut pos = ss; // next position to account for
-                for &(k, v) in ents.iter().filter(|&&(k, _)| k <= ls) {
+                for &(k, v) in &entries[..=i] {
+                    let k = usize::from(k);
                     let a = v.unsigned_abs();
                     // true zeros in the gap [pos, k)
                     let mut gap = (k - pos) as u32;
@@ -294,7 +298,7 @@ pub(crate) fn for_each_ac_refine_symbol_sparse(
                     }
                     pos = k + 1;
                     if (a >> hi) != 0 {
-                        corr.push(((a >> al) & 1) as u16);
+                        corr.push((a >> al) & 1);
                     } else if (a >> al) == 0 {
                         run += 1;
                         if run == 16 {
@@ -314,16 +318,16 @@ pub(crate) fn for_each_ac_refine_symbol_sparse(
                         run = 0;
                     }
                 }
-                if ls == se {
+                if usize::from(entries[i].0) == se {
                     continue;
                 }
-                ls + 1
+                &entries[i + 1..]
             }
         };
-        for &(_, v) in ents.iter().filter(|&&(k, _)| k >= tail_from) {
+        for &(_, v) in tail {
             let a = v.unsigned_abs();
             if (a >> hi) != 0 {
-                eob_bits.push(((a >> al) & 1) as u16);
+                eob_bits.push((a >> al) & 1);
             }
         }
         eobrun += 1;
@@ -365,51 +369,51 @@ pub(crate) fn ac_band_stats_multi(
             })
         })
         .collect();
-    let mut last = vec![[0usize; 3]; nb];
-    let mut first = vec![[true; 3]; nb];
+    let masks: Vec<_> = bands
+        .iter()
+        .map(|&(ss, se)| {
+            (
+                (u64::MAX << ss) & (u64::MAX >> (63 - se)),
+                ss as u32,
+                1_u64 << se,
+            )
+        })
+        .collect();
+    // Build the three significance planes once per block. Each band can
+    // then walk only its non-zero positions, with no dense image allocation.
+    let mut categories = [0_u8; 64];
     for w in s.offsets.windows(2) {
-        let ents = &s.entries[w[0] as usize..w[1] as usize];
-        for (b, &(ss, _)) in bands.iter().enumerate() {
-            last[b] = [ss - 1; 3];
-            first[b] = [true; 3];
+        let mut active = [0_u64; 3];
+        for &(k, v) in &s.entries[w[0] as usize..w[1] as usize] {
+            let width = category(i32::from(v));
+            categories[usize::from(k)] = width;
+            active[0] |= 1_u64 << k;
+            active[1] |= u64::from(width > 1) << k;
+            active[2] |= u64::from(width > 2) << k;
         }
-        for &(kp, v) in ents {
-            let k = kp as usize;
-            let a = (v as i32).unsigned_abs();
-            for (b, &(ss, se)) in bands.iter().enumerate() {
-                if k < ss || k > se {
-                    continue;
+        for (states, &(mask, start, last)) in st.iter_mut().zip(&masks) {
+            for (al, state) in states.iter_mut().enumerate() {
+                let mut bits = active[al] & mask;
+                let end_run = bits & last == 0;
+                if bits != 0 {
+                    flush(state);
+                    let mut next = start;
+                    while bits != 0 {
+                        let pos = bits.trailing_zeros();
+                        bits &= bits - 1;
+                        let run = pos - next;
+                        let width = categories[pos as usize] - al as u8;
+                        if run >= 16 {
+                            state.freq[0xf0] += run >> 4;
+                        }
+                        state.freq[(((run & 15) << 4) as u8 | width) as usize] += 1;
+                        state.payload += u64::from(width);
+                        next = pos + 1;
+                    }
                 }
-                for al in 0..3usize {
-                    let mag = (a >> al) as i32;
-                    if mag == 0 {
-                        break; // larger shifts are zero too
-                    }
-                    let stx = &mut st[b][al];
-                    if first[b][al] {
-                        flush(stx);
-                        first[b][al] = false;
-                    }
-                    let mut run = (k - last[b][al] - 1) as u32;
-                    while run > 15 {
-                        stx.freq[0xF0] += 1;
-                        run -= 16;
-                    }
-                    let sz = category(mag);
-                    stx.freq[((run as usize) << 4) | sz as usize] += 1;
-                    stx.payload += sz as u64;
-                    last[b][al] = k;
-                }
-            }
-        }
-        for (b, &(_, se)) in bands.iter().enumerate() {
-            for al in 0..3usize {
-                if last[b][al] < se {
-                    let stx = &mut st[b][al];
-                    stx.eobrun += 1;
-                    if stx.eobrun == 32767 {
-                        flush(stx);
-                    }
+                state.eobrun += u32::from(end_run);
+                if state.eobrun == 32767 {
+                    flush(state);
                 }
             }
         }
@@ -422,4 +426,59 @@ pub(crate) fn ac_band_stats_multi(
             sts.map(|x| (x.freq, x.payload))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_plane_statistics_match_each_exact_symbol_walk() {
+        let mut ac = SparseAc {
+            entries: vec![],
+            offsets: vec![0],
+        };
+        let mut state = 0x1234_5678u32;
+        for i in 0..33000 {
+            // Include the EOB run limit, signed values, ZRLs and band edges.
+            if !(100..32900).contains(&i) {
+                for k in 1..=63 {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let value = match i % 4 {
+                        0 => 1,
+                        1 if k % 16 == 15 => -4,
+                        2 => (state % 127) as i16 - 63,
+                        3 if k == 63 => 1023,
+                        _ => 0,
+                    };
+                    if value != 0 {
+                        ac.entries.push((k, value));
+                    }
+                }
+            }
+            ac.offsets.push(ac.entries.len() as u32);
+        }
+        let bands = [
+            (1, 63),
+            (1, 2),
+            (3, 63),
+            (1, 5),
+            (6, 63),
+            (1, 8),
+            (9, 63),
+            (18, 48),
+            (63, 63),
+        ];
+        for ((ss, se), group) in bands.into_iter().zip(ac_band_stats_multi(&ac, &bands)) {
+            for (al, cost) in group.into_iter().enumerate() {
+                let mut hist = [0_u32; 256];
+                let mut bits = 0_u64;
+                for_each_ac_band_symbol_sparse(&ac, ss, se, al as u8, |sym, n, _| {
+                    hist[usize::from(sym)] += 1;
+                    bits += u64::from(n);
+                });
+                assert_eq!(cost, (hist, bits));
+            }
+        }
+    }
 }

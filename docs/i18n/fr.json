@@ -40,6 +40,7 @@
   "navChanges": "Nouveautés",
   "changesTitle": "Nouveautés du moteur",
   "sourceVersion": "Version du code source",
-  "adaptivePng": "En mode Maximum, PixMinima adapte ses stratégies de compression aux caractéristiques de chaque PNG. Les essais et les vérifications s’effectuent sur votre Mac.",
+  "jpegSearch": "En mode Maximum, PixMinima compare plusieurs encodages JPEG en réutilisant les calculs qu’ils ont en commun.",
+  "adaptivePng": "Pour certaines grandes photos au format PNG, un réseau de neurones sur votre Mac aide à choisir les filtres réversibles à appliquer avant la compression.",
   "lastPng": "Pour certains PNG fixes, PixMinima teste aussi une version de LastPNG écrite en Rust sûr. L’application ne conserve le fichier obtenu que s’il passe les vérifications et s’il est plus léger que le meilleur résultat précédent."
 }

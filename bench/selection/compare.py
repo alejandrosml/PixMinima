@@ -22,12 +22,12 @@ def write(path, rows):
         w.writerows(rows)
 
 
-def summary(batch, baseline):
+def summary(batch, baseline, current):
     return {
         "count": len(batch),
         "original": sum(f["original"] for f in batch),
         baseline: sum(f[baseline] for f in batch),
-        "v015": sum(f["v015"] for f in batch),
+        current: sum(f[current] for f in batch),
         "saved": sum(f["saved"] for f in batch),
         "smaller": sum(f["saved"] > 0 for f in batch),
         "equal": sum(f["saved"] == 0 for f in batch),
@@ -37,6 +37,7 @@ def summary(batch, baseline):
 
 
 def compare(data, out, baseline="v014"):
+    current = "v016" if baseline == "v015" else "v015"
     files, groups, formats = [], [], {}
     old, new = [select(d, "fichiers.csv", s, ("lot", "fichier")) for d, s in data]
     if old.keys() != new.keys():
@@ -58,9 +59,9 @@ def compare(data, out, baseline="v014"):
         before, after = int(a["final"]), int(b["final"])
         row = {
             "group": key[0], "name": key[1], "original": int(a["initial"]),
-            baseline: before, "v015": after, "saved": before - after,
+            baseline: before, current: after, "saved": before - after,
             "same_bytes": int(a["sha_final"] == b["sha_final"]),
-            "sha256": sha, "sha256_" + baseline: a["sha_final"], "sha256_v015": b["sha_final"],
+            "sha256": sha, "sha256_" + baseline: a["sha_final"], "sha256_" + current: b["sha_final"],
         }
         files.append(row)
         ext = Path(key[1]).suffix.lower().lstrip(".")
@@ -68,8 +69,8 @@ def compare(data, out, baseline="v014"):
         formats.setdefault(family, []).append(row)
     for group in dict.fromkeys(f["group"] for f in files):
         batch = [f for f in files if f["group"] == group]
-        row = {"group": group, **summary(batch, baseline)}
-        for version, (directory, series) in zip((baseline, "v015"), data):
+        row = {"group": group, **summary(batch, baseline, current)}
+        for version, (directory, series) in zip((baseline, current), data):
             time = select(directory, "temps.csv", series, ("lot",))[group,]
             cpu = select(directory, "usage.csv", series, ("lot",))[group,]
             if int(time["octets"]) != row[version]:
@@ -82,9 +83,9 @@ def compare(data, out, baseline="v014"):
     write(out / "files.csv", files)
     write(out / "summary.csv", groups)
     write(out / "formats.csv", [
-        {"format": family, **summary(batch, baseline)} for family, batch in sorted(formats.items())
+        {"format": family, **summary(batch, baseline, current)} for family, batch in sorted(formats.items())
     ])
-    print("All", summary(files, baseline))
+    print("All", summary(files, baseline, current))
     if any(f["saved"] < 0 for f in files):
         raise SystemExit("Some outputs grew. Inspect files.csv before release.")
 
@@ -94,9 +95,10 @@ if __name__ == "__main__":
     p.add_argument("reference", type=Path)
     p.add_argument("current", type=Path)
     p.add_argument("out", type=Path)
-    p.add_argument("--baseline", choices=("v013", "v014"), default="v014")
-    p.add_argument("--before", help="Reference series, defaults to stable013 or ref014")
-    p.add_argument("--after", default="final015")
+    p.add_argument("--baseline", choices=("v013", "v014", "v015"), default="v014")
+    p.add_argument("--before", help="Override reference series name")
+    p.add_argument("--after", help="Override current series name")
     args = p.parse_args()
-    before = args.before or ("stable013" if args.baseline == "v013" else "ref014")
-    compare([(args.reference, before), (args.current, args.after)], args.out, args.baseline)
+    before = args.before or {"v013": "stable013", "v014": "ref014", "v015": "final015"}[args.baseline]
+    after = args.after or ("final016" if args.baseline == "v015" else "final015")
+    compare([(args.reference, before), (args.current, after)], args.out, args.baseline)

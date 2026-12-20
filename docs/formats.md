@@ -25,6 +25,10 @@ With libtiff 4.7.2, `tiffcp -p contig` can fail when converting separate sample 
 
 Standalone files are identified from their contents. Directory scans select the registered extensions. The input limit is 256 MiB per file. Individual codecs also limit expanded samples, dimensions, frames, chunks or member counts. The app reports malformed or over-limit input and preserves the source. An unsupported variant with a known conservative pass-through can report zero savings.
 
+## Photo search in 0.1.6
+
+Maximum can share scans across progressive JPEG candidates and rank reversible filters for eligible still PNG images with a local model. The same model can suggest an additional lossless DEFLATE candidate wherever the thorough zlib encoder is used, including supported TIFF strips, PSD and PSB composites, OpenEXR blocks, SVGZ and selected ORA and KRA members. Enclosing formats can impose tighter limits. HEIC, HEIF and AVIF retain the container-only scope above. [Scope and limitations](0.1.6.md#english) · [Test cases](../bench/photo/formats/)
+
 ## Optional lossy compression
 
 Lossy compression is a separate setting. Turning up the search effort alone always retains the default lossless policy. With the option enabled, the original and the best verified lossless encoding remain candidates. A lossy candidate must also pass the format-specific checks and be strictly smaller. The format stays the same. The CLI reports whether a selected candidate used the lossy path in the JSON field `lossy_used`.

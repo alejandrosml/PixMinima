@@ -174,10 +174,14 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
             minimum,
         )
     } else if let Some(pixels) = jpeg_pixels(header) {
-        (
-            pixels.saturating_mul(if effort == Effort::Maximum { 48 } else { 32 }),
-            1,
-        )
+        // Maximum caches entropy packets within one JPEG. Reserve the AC
+        // and DC banks plus transient packet space before admitting helpers.
+        let work = if effort == Effort::Maximum {
+            pixels.saturating_mul(48).saturating_add(24 * MIB)
+        } else {
+            pixels.saturating_mul(32)
+        };
+        (work, 1)
     } else if header.starts_with(b"qoif") && header.len() >= 12 {
         (
             be(&header[4..8])

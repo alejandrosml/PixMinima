@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 description = "Verified, lossless PNG and APNG optimization for PixMinima"
 
 [dependencies]
+lastpng-deflate-scalar = { path = "../../vendor/lastpng/deflate", features = ["internals"] }
 lastpng = { package = "lastpng-scalar", path = "../../vendor/lastpng" }
 exoquant = { version = "=0.2.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }

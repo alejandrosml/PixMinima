@@ -185,6 +185,7 @@ zmij 1.0.23 | MIT | 30fefc3a7d6a0041
 zune-core 0.5.3 | MIT OR Apache-2.0 OR Zlib | 283ea6cc2997a1a7, 4ae441972cdd6fe4, b8cba0284c86612b
 zune-qoi 0.5.2 | MIT OR Apache-2.0 OR Zlib | 283ea6cc2997a1a7, 4ae441972cdd6fe4, b8cba0284c86612b
 Barlow font | OFL-1.1 | 83b01226a185d37e
+TF Flowers photographs | CC-BY-2.0 | 226f1a4e36813af4
 
 ---- 0331c26405bf44d4 ----
 The MIT License (MIT)
@@ -1235,6 +1236,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---- 226f1a4e36813af4 ----
+TF Flowers, collected by TensorFlow from photographs by Flickr contributors.
+The images are licensed under Creative Commons Attribution 2.0 Generic.
+https://creativecommons.org/licenses/by/2.0/
+
+PixMinima used RGB strips from 400 photographs for training and 200 for
+testing its local DEFLATE cost estimator. No photographs are distributed.
+The original archive lists the photographers in flower_photos/LICENSE.txt.
+https://storage.googleapis.com/download.tensorflow.org/example_images/flower_photos.tgz
+
+Per-image credits, source links and checksums for this selection are in
+https://github.com/alejandrosml/PixMinima/blob/main/bench/photo/model/sources.csv
 
 ---- 283ea6cc2997a1a7 ----
 Apache License

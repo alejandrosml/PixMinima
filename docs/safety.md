@@ -16,6 +16,8 @@ The local JPEG backend is derived from smallpeg and extends its coefficient-pres
 
 The [scalar LastPNG port](../vendor/lastpng/) and its local DEFLATE library are in the standard audit. Both forbid unsafe code. Production uses the embedded weights, portable Rust filters, initialized buffers and a Rust CRC. No upstream C or Pillow interface is included. [Candidate limits and checks](0.1.5.md#english)
 
+The [photo cost model](../bench/photo/model/) runs from a fixed 4,824-byte array included at build time. The inference code and input features are covered by the codec audit. The model has no network access or runtime training step. DEFLATE alternatives require exact input recovery and JPEG scan recombination must preserve coefficients, pixels and supported markers. The [Verus proofs](../verification/filter.rs) cover reversible filtering arithmetic. They do not prove model accuracy or the complete codec.
+
 ## Hardware selection
 
 A batch snapshots available system memory. The scheduler estimates workspace from file size, dimensions, animation and effort, and admits up to eight workers against half the reported available RAM with a 12 GiB ceiling on the estimate. Images whose structure is hard to size receive larger reservations. A single job can still run on a smaller host. Actual memory depends on the codec and the image. [Platform validation](portability.md)

@@ -1,5 +1,7 @@
 //! Progressive scan script search and scan emission.
 
+#[path = "packets.rs"]
+mod packets;
 #[path = "scan_search.rs"]
 mod scan_search;
 
@@ -12,6 +14,7 @@ use crate::symbols::{
 
 /// Each Huffman-coded scan carries the symbol statistics the scan search
 /// already measured, so emission is a single pass.
+#[derive(Clone)]
 enum ScanSpec {
     DcComponent {
         ci: usize,
@@ -53,12 +56,91 @@ pub(crate) fn encode_progressive_scans(
     out: Vec<u8>,
     maximum: bool,
 ) -> Vec<u8> {
-    use ScanSpec::*;
-
-    // Sparse (CSR) views of the AC coefficients: the scan search and the
-    // AC scan emission only ever touch nonzero coefficients, which is what
-    // makes the progressive stage cheap (byte-identical to the dense path).
     let sparse: Vec<SparseAc> = comps.iter().map(sparse_ac).collect();
+    let scans = ordinary_plan(comps, order, &sparse);
+    let Some(extended) = scan_search::plan(comps, order, &sparse, maximum.then_some(64)) else {
+        return emit_scans(comps, order, out, &sparse, scans, Tuning::Off, maximum);
+    };
+    let ordinary = emit_scans(
+        comps,
+        order,
+        out.clone(),
+        &sparse,
+        scans,
+        Tuning::Off,
+        maximum,
+    );
+    let extended = emit_scans(
+        comps,
+        order,
+        out,
+        &sparse,
+        extended,
+        Tuning::Sample,
+        maximum,
+    );
+    if extended.len() < ordinary.len() {
+        extended
+    } else {
+        ordinary
+    }
+}
+
+/// Search once per DC script and AC sampling density. The 0.1.5 choices all
+/// remain in competition; compare actual files, including stuffing and DHTs.
+pub(crate) fn visit_progressive(
+    comps: &[Component],
+    order: &[(usize, usize)],
+    head: Vec<u8>,
+    visit: &mut dyn FnMut(Vec<u8>),
+) {
+    let sparse: Vec<SparseAc> = comps.iter().map(sparse_ac).collect();
+    let ordinary = ordinary_plan(comps, order, &sparse);
+    let mut bank = packets::Bank::default();
+    for reuse in [false, true] {
+        visit(emit_measured(
+            comps,
+            order,
+            head.clone(),
+            &sparse,
+            ordinary.clone(),
+            (Tuning::Off, reuse),
+            Some(&mut bank),
+        ));
+    }
+    if order.len() < 32 {
+        return;
+    }
+    let dc = scan_search::dc_plan(comps, order);
+    let mut cache = scan_search::HistogramCache::default();
+    for (groups, tuning) in [
+        (None, Tuning::Sample),
+        (Some(64), Tuning::Sample),
+        (Some(128), Tuning::Prefix),
+    ] {
+        if let Some(script) = scan_search::ac_plan(&sparse, groups, &dc, &mut cache) {
+            visit(emit_measured(
+                comps,
+                order,
+                head.clone(),
+                &sparse,
+                script,
+                (tuning, groups.is_some()),
+                Some(&mut bank),
+            ));
+        }
+    }
+    if let Some(alternate) = bank.compose(comps.len(), head) {
+        visit(alternate);
+    }
+}
+
+fn ordinary_plan(
+    comps: &[Component],
+    order: &[(usize, usize)],
+    sparse: &[SparseAc],
+) -> Vec<ScanSpec> {
+    use ScanSpec::*;
 
     // ---- Scan-script optimization: measure the exact coded size of every
     // candidate (statistics pass + optimal table), pick the cheapest. This
@@ -205,32 +287,7 @@ pub(crate) fn encode_progressive_scans(
         }
     }
 
-    let Some(extended) = scan_search::plan(comps, order, &sparse, maximum.then_some(64)) else {
-        return emit_scans(comps, order, out, &sparse, scans, Tuning::Off, maximum);
-    };
-    let ordinary = emit_scans(
-        comps,
-        order,
-        out.clone(),
-        &sparse,
-        scans,
-        Tuning::Off,
-        maximum,
-    );
-    let extended = emit_scans(
-        comps,
-        order,
-        out,
-        &sparse,
-        extended,
-        Tuning::Sample,
-        maximum,
-    );
-    if extended.len() < ordinary.len() {
-        extended
-    } else {
-        ordinary
-    }
+    scans
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -261,15 +318,63 @@ pub(crate) fn encode_extra_scans(
     ))
 }
 
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+struct AcBand {
+    ci: usize,
+    ss: usize,
+    se: usize,
+    al: u8,
+    refinement: bool,
+}
+
+impl AcBand {
+    fn walk(self, ac: &SparseAc, mut f: impl FnMut(Option<u8>, u8, u16)) {
+        if self.refinement {
+            for_each_ac_refine_symbol_sparse(ac, self.ss, self.se, self.al, f);
+        } else {
+            for_each_ac_band_symbol_sparse(ac, self.ss, self.se, self.al, |s, n, b| {
+                f(Some(s), n, b)
+            });
+        }
+    }
+}
+
+// A different table cannot change the amplitude bits or remove the SOS.
+// Before byte stuffing, even perfect alignment costs ceil(total bits / 8).
+// The incumbent wins ties, so a table reaching that floor needs no emission.
+fn could_reuse(freq: &[u32; 256], table: &HuffTable, payload: u64, incumbent: usize) -> bool {
+    let mut bits = payload;
+    for (&count, &(_, width)) in freq.iter().zip(&table.codes) {
+        if count != 0 && width == 0 {
+            return false;
+        }
+        bits += u64::from(count) * u64::from(width);
+    }
+    10 + bits.div_ceil(8) < incumbent as u64
+}
+
 fn emit_scans(
     comps: &[Component],
     order: &[(usize, usize)],
-    mut out: Vec<u8>,
+    out: Vec<u8>,
     sparse: &[SparseAc],
     scans: Vec<ScanSpec>,
     tune: Tuning,
     reuse: bool,
 ) -> Vec<u8> {
+    emit_measured(comps, order, out, sparse, scans, (tune, reuse), None)
+}
+
+fn emit_measured(
+    comps: &[Component],
+    order: &[(usize, usize)],
+    mut out: Vec<u8>,
+    sparse: &[SparseAc],
+    scans: Vec<ScanSpec>,
+    (tune, reuse): (Tuning, bool),
+    mut bank: Option<&mut packets::Bank>,
+) -> Vec<u8> {
+    let mut script = packets::Script::default();
     use ScanSpec::*;
     let sos_interleaved = |out: &mut Vec<u8>, ah: u8, al: u8| {
         let sos_len = 6 + 2 * comps.len() as u16;
@@ -289,6 +394,8 @@ fn emit_scans(
     let mut last_use = [0usize; 4];
     let actual_prefix = tune == Tuning::Prefix;
     for (index, spec) in scans.into_iter().enumerate() {
+        let before = out.len();
+        let dc = matches!(spec, DcFirst { .. } | DcRefine { .. } | DcComponent { .. });
         match spec {
             DcComponent { ci, al, freq } => {
                 let first = freq.is_some();
@@ -383,12 +490,12 @@ fn emit_scans(
                 freq,
             } => {
                 let refinement = matches!(spec, AcRefine { .. });
-                let walk = |ac: &SparseAc, cb: &mut dyn FnMut(Option<u8>, u8, u16)| {
-                    if refinement {
-                        for_each_ac_refine_symbol_sparse(ac, ss, se, al, cb);
-                    } else {
-                        for_each_ac_band_symbol_sparse(ac, ss, se, al, |s, n, b| cb(Some(s), n, b));
-                    }
+                let band = AcBand {
+                    ci,
+                    ss,
+                    se,
+                    al,
+                    refinement,
                 };
                 let table = build_huff_table(&freq);
                 let mut slot = if !reuse {
@@ -419,7 +526,9 @@ fn emit_scans(
                     header[6] = slot as u8;
                     segment.extend_from_slice(&header);
                     let mut writer = BitWriter::new(segment);
-                    walk(&sparse[ci], &mut |sym, n, b| {
+                    let mut payload = 0u64;
+                    band.walk(&sparse[ci], |sym, n, b| {
+                        payload += u64::from(n);
                         if let Some(s) = sym {
                             let (code, len) = t.codes[s as usize];
                             writer.put(code, len);
@@ -427,11 +536,16 @@ fn emit_scans(
                         writer.put(b, n);
                     });
                     writer.flush();
-                    writer.out
+                    (writer.out, payload)
                 };
-                let mut best = emit(&table, slot, true);
-                let mut new_table = table;
-                if tune != Tuning::Off && best.len() > 96 {
+                let (mut best, payload, mut new_table, exact) = bank
+                    .as_deref()
+                    .and_then(|b| b.load(band, tune, slot, &table))
+                    .unwrap_or_else(|| {
+                        let (bytes, bits) = emit(&table, slot, true);
+                        (bytes, bits, table, false)
+                    });
+                if !exact && tune != Tuning::Off && best.len() > 96 {
                     let mut sample = if actual_prefix {
                         crate::stuffing::Sample::extended(&new_table)
                     } else {
@@ -442,36 +556,35 @@ fn emit_scans(
                     } else {
                         sparse[ci].sample()
                     };
-                    walk(
-                        selected.as_ref().unwrap_or(&sparse[ci]),
-                        &mut |sym, n, b| {
-                            if let Some(s) = sym {
-                                let (code, len) = new_table.codes[s as usize];
-                                sample.push(Some(s), code, len);
-                            }
-                            sample.push(None, b, n);
-                        },
-                    );
+                    band.walk(selected.as_ref().unwrap_or(&sparse[ci]), |sym, n, b| {
+                        if let Some(s) = sym {
+                            let (code, len) = new_table.codes[s as usize];
+                            sample.push(Some(s), code, len);
+                        }
+                        sample.push(None, b, n);
+                    });
                     if actual_prefix {
                         sample.finish();
                     }
                     if let Some(t) = sample.improve(&new_table) {
-                        let alternative = emit(&t, slot, true);
+                        let alternative = emit(&t, slot, true).0;
                         if alternative.len() < best.len() {
                             best = alternative;
                             new_table = t;
                         }
                     }
                 }
+                if let Some(b) = bank.as_deref_mut() {
+                    script.ac.push(band);
+                    if !exact {
+                        b.save(band, tune, &new_table, &best, payload);
+                    }
+                }
                 if reuse {
                     let mut define = true;
                     for (id, current) in ac_slots.iter().enumerate() {
-                        let covers = freq
-                            .iter()
-                            .zip(&current.codes)
-                            .all(|(&count, &(_, width))| count == 0 || width != 0);
-                        if covers {
-                            let alternative = emit(current, id, false);
+                        if could_reuse(&freq, current, payload, best.len()) {
+                            let alternative = emit(current, id, false).0;
                             if alternative.len() < best.len() {
                                 slot = id;
                                 best = alternative;
@@ -491,8 +604,33 @@ fn emit_scans(
                 out.extend_from_slice(&best);
             }
         }
+        if bank.is_some() && dc {
+            script.record_dc(&out[before..]);
+        }
+    }
+    if let Some(bank) = bank {
+        bank.finish(script);
     }
 
     out.extend_from_slice(&[0xFF, 0xD9]); // EOI
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lower_bound_counts_padding_sos_and_missing_symbols() {
+        let mut freq = [0_u32; 256];
+        freq[0] = 8;
+        let table = build_huff_table(&freq);
+        assert_eq!(table.codes[0].1, 1);
+        assert!(!could_reuse(&freq, &table, 0, 11));
+        assert!(could_reuse(&freq, &table, 0, 12));
+        assert!(!could_reuse(&freq, &table, 1, 12));
+        assert!(could_reuse(&freq, &table, 1, 13));
+        freq[2] = 1;
+        assert!(!could_reuse(&freq, &table, 0, 1000));
+    }
 }

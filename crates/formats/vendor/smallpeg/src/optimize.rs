@@ -67,6 +67,20 @@ pub fn optimize_jpeg_extra_with(data: &[u8], limits: &Limits) -> Option<Vec<u8>>
     reencode(data, parsed, ScanSearch::Extra)
 }
 
+/// Emit the sequential and all progressive alternatives for the same immutable
+/// coefficient grids. This is for callers that compare sizes *after* repacking
+/// tables and independently check the final file. No output on invalid input.
+pub fn visit_jpeg_candidates_with(
+    data: &[u8],
+    limits: &Limits,
+    mut visit: impl FnMut(Vec<u8>),
+) -> Option<()> {
+    let p = parse_and_decode(data, false, limits)?;
+    let placed = Placed::new(data, &p, |_| {}, |seg, out| out.extend_from_slice(seg));
+    emit_parsed(placed, p, ScanSearch::All, &mut visit);
+    Some(())
+}
+
 /// Like [`optimize_jpeg`], but the output is always a baseline sequential
 /// JPEG (single interleaved scan, optimized Huffman tables) — for targets
 /// that cannot take progressive files, such as PDF embedding. A
@@ -1161,6 +1175,7 @@ enum ScanSearch {
     Thorough,
     Maximum,
     Extra,
+    All,
 }
 
 fn reencode(data: &[u8], p: Parsed, search: ScanSearch) -> Option<Vec<u8>> {
@@ -1220,6 +1235,17 @@ impl Placed {
 /// Write `p`'s coefficients around `placed`'s segments: baseline, and
 /// progressive when allowed, keeping the smaller.
 fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Option<Vec<u8>> {
+    let mut best: Option<Vec<u8>> = None;
+    emit_parsed(placed, p, search, &mut |v| {
+        // The historical individual entry points prefer progressive on a tie.
+        if best.as_ref().is_none_or(|old| v.len() <= old.len()) {
+            best = Some(v);
+        }
+    });
+    best
+}
+
+fn emit_parsed(placed: Placed, p: Parsed, search: ScanSearch, visit: &mut dyn FnMut(Vec<u8>)) {
     let Placed {
         head,
         after_frame,
@@ -1266,9 +1292,11 @@ fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Option<Vec<u8
         let mut prefix = head;
         emit_sof(&mut prefix, 0xC2);
         prefix.extend_from_slice(&after_frame);
-        let mut out = encode_extra_scans(&comps, &order, prefix)?;
-        out.splice(out.len() - 2..out.len() - 2, before_end);
-        return Some(out);
+        if let Some(mut out) = encode_extra_scans(&comps, &order, prefix) {
+            out.splice(out.len() - 2..out.len() - 2, before_end);
+            visit(out);
+        }
+        return;
     }
 
     // Baseline candidate: one interleaved scan, per-image Huffman tables.
@@ -1307,22 +1335,28 @@ fn encode_parsed(placed: Placed, p: Parsed, search: ScanSearch) -> Option<Vec<u8
         out
     };
 
+    visit(baseline);
     if search == ScanSearch::Baseline {
-        return Some(baseline);
+        return;
     }
-    // Progressive candidate with the measured scan script; keep the smaller.
     let mut prog_head = head;
     emit_sof(&mut prog_head, 0xC2);
     prog_head.extend_from_slice(&after_frame);
-    let mut prog =
-        encode_progressive_scans(&comps, &order, prog_head, search == ScanSearch::Maximum);
-    let eoi = prog.len() - 2;
-    prog.splice(eoi..eoi, before_end);
-    Some(if prog.len() <= baseline.len() {
-        prog
+    let mut finish = |mut prog: Vec<u8>| {
+        let eoi = prog.len() - 2;
+        prog.splice(eoi..eoi, before_end.iter().copied());
+        visit(prog);
+    };
+    if search == ScanSearch::All {
+        crate::progressive::visit_progressive(&comps, &order, prog_head, &mut finish);
     } else {
-        baseline
-    })
+        finish(encode_progressive_scans(
+            &comps,
+            &order,
+            prog_head,
+            search == ScanSearch::Maximum,
+        ));
+    }
 }
 
 // ------------------------------------------------------------------ tests

@@ -3,7 +3,7 @@ use super::{
     encode_zlib,
     filters::{Samples, Strategy},
     format::Image,
-    inflate, keep_if_verified, regional, trials,
+    inflate, keep_if_verified, photo, regional, trials,
 };
 use miniz_oxide::deflate::{
     compress_to_vec, compress_to_vec_zlib,
@@ -243,6 +243,7 @@ fn frame(
     samples: &Samples,
     workers: &trials::Workers<'_>,
     previous: &[super::FilterTrial],
+    still: bool,
 ) -> Vec<u8> {
     let mut best = original.to_vec();
     let bytes = seed.len();
@@ -254,6 +255,58 @@ fn frame(
         14
     };
     let enhanced = options(iterations, 10, 40, true);
+    // The verified Thorough stream is the incumbent. On medium rasters a
+    // level-8 lookahead with the classic parser can beat the neural proposal.
+    // Avoid allocating its five full rasters beyond the old 4 MiB limit.
+    if still
+        && photo::eligible(samples, original.len())
+        && let Some(data) = std::panic::catch_unwind(|| photo::layout(samples, seed))
+            .ok()
+            .flatten()
+    {
+        let medium =
+            bytes > 2 * 1024 * 1024 && bytes <= 4 * 1024 * 1024 && samples.header.height <= 4096;
+        trials::run(
+            &mut best,
+            bytes,
+            workers,
+            if medium { 2 } else { 1 },
+            |i, best| {
+                if i == 0 {
+                    if let Ok(stream) = encode_zlib(&data, enhanced, 1024 * 1024) {
+                        keep_if_verified(best, stream, seed, samples);
+                    }
+                    if let Some(stream) = deflate_variant(&data, CompressionStrategy::RLE) {
+                        keep_if_verified(best, stream, seed, samples);
+                    }
+                } else {
+                    let fixed: Vec<_> = (0..=4)
+                        .map(|f| samples.filtered(Strategy::Fixed(f)))
+                        .collect();
+                    let stride = samples.passes[0].bytes + 1;
+                    if let Some(raw) = incremental(&fixed, stride, 8, CompressionStrategy::Default)
+                        && let Ok(stream) =
+                            encode_zlib(&raw, options(iterations, 10, 32, false), 256 * 1024)
+                    {
+                        keep_if_verified(best, stream, seed, samples);
+                    }
+                }
+            },
+        );
+        if bytes > 2 * 1024 * 1024 {
+            // Reserve a second full parse of the seed for an unsuccessful
+            // search. A verified improvement lets large images stop early.
+            if best.len() == original.len()
+                && let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024)
+            {
+                keep_if_verified(&mut best, stream, seed, samples);
+            }
+            if let Some(stream) = deflate_variant(seed, CompressionStrategy::RLE) {
+                keep_if_verified(&mut best, stream, seed, samples);
+            }
+            return best;
+        }
+    }
     let row_count = samples.passes.iter().map(|p| p.rows).sum::<usize>();
     // Store rows, not full images, for each prospective layout. Tall narrow
     // images still receive the enhanced encoding of their prior winning layout.
@@ -434,6 +487,7 @@ pub(super) fn improve(
     }
     let mut streams: Vec<Vec<u8>> = Vec::with_capacity(image.streams.len());
     let mut recent = VecDeque::<(u32, usize)>::new();
+    let still = image.streams.len() == 1 && !image.chunks.iter().any(|c| c.kind == *b"acTL");
     for (i, s) in image.streams.iter().enumerate() {
         let original = image.compressed(s);
         if let Some(id) = image.repeat_frame(i, &original, &mut recent) {
@@ -442,7 +496,7 @@ pub(super) fn improve(
         }
         let raw = inflate(&original, s.header.passes()?.1)?;
         let samples = Samples::decode(s.header, &raw, image.palette)?;
-        streams.push(frame(&original, &raw, &samples, workers, previous));
+        streams.push(frame(&original, &raw, &samples, workers, previous, still));
     }
     let icc = super::icc::candidate(&image);
     let candidate = image.rebuild_with_profile(&streams, input.len(), icc.as_deref());

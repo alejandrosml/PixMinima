@@ -40,6 +40,7 @@
   "navChanges": "新增功能",
   "changesTitle": "压缩引擎更新",
   "sourceVersion": "源代码版本",
-  "adaptivePng": "在“最高”模式下，PixMinima 会根据每张 PNG 图像的特点选择压缩策略。所有压缩尝试和验证都在你的 Mac 上完成。",
+  "jpegSearch": "在“最高”模式下，PixMinima 会在比较不同的 JPEG 编码方案时复用已有的计算结果。",
+  "adaptivePng": "对于部分高分辨率的 PNG 照片，PixMinima 会利用在你的 Mac 上运行的神经网络，帮助选择压缩前要应用的可逆滤波器。",
   "lastPng": "对于部分静态 PNG 图像，PixMinima 还会尝试使用安全 Rust 代码实现的 LastPNG 版本。只有新文件通过验证，且比之前的最佳结果更小，PixMinima 才会保留它。"
 }

@@ -289,7 +289,7 @@ fn info_gain(n: u32) -> u64 {
     u64::from(n) * u64::from(exponent) + 2 * u64::from(n - (1 << exponent))
 }
 
-fn filter(kind: u8, bpp: usize, row: &[u8], prev: &[u8], out: &mut [u8]) {
+pub(super) fn filter(kind: u8, bpp: usize, row: &[u8], prev: &[u8], out: &mut [u8]) {
     if kind == 0 || (kind == 2 && prev.is_empty()) {
         out.copy_from_slice(row);
         return;
