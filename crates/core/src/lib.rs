@@ -6,6 +6,7 @@ use std::io::Read;
 #[cfg(feature = "archive-jxl")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod batch;
 pub use batch::{BatchJob, BatchQueue};
@@ -55,15 +56,28 @@ pub struct Optimizer<'a> {
     options: OptimizeOptions,
     compute: ComputeMode,
     queue: Option<&'a BatchQueue>,
+    cancel: Option<&'a AtomicBool>,
 }
 
-impl Optimizer<'_> {
+/// Returned only when cancellation discards in-memory work before publication.
+pub const CANCELLED: &str = "Optimization cancelled";
+
+impl<'a> Optimizer<'a> {
     fn single(options: &OptimizeOptions, compute: ComputeMode) -> Self {
         Self {
             options: *options,
             compute,
             queue: None,
+            cancel: None,
         }
+    }
+
+    /// Honor cancellation before committing a result. The flag must stay set
+    /// until this job finishes. An atomic replacement already in progress ends
+    /// normally. Large Maximum PNGs also check between groups of chunks.
+    pub fn with_cancellation(mut self, flag: &'a AtomicBool) -> Self {
+        self.cancel = Some(flag);
+        self
     }
 
     pub fn optimize_file(&self, input: &Path, output: &Path) -> Result<FileReport, String> {
@@ -79,8 +93,12 @@ impl Optimizer<'_> {
     }
 
     pub fn optimize_with_report(&self, input: &[u8]) -> Result<(FileReport, Vec<u8>), String> {
-        let (kind, bytes, lossy_used) =
-            optimize_candidate(input, &self.options, self.compute, self.queue)?;
+        let result =
+            optimize_candidate(input, &self.options, self.compute, self.queue, self.cancel);
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(CANCELLED.into());
+        }
+        let (kind, bytes, lossy_used) = result?;
         let report = FileReport {
             before: input.len() as u64,
             after: bytes.len() as u64,
@@ -104,7 +122,7 @@ pub fn optimize_bytes_with_compute(
     options: &OptimizeOptions,
     compute: ComputeMode,
 ) -> Result<(&'static str, Vec<u8>), String> {
-    let (kind, bytes, _) = optimize_candidate(input, options, compute, None)?;
+    let (kind, bytes, _) = optimize_candidate(input, options, compute, None, None)?;
     Ok((kind, bytes))
 }
 
@@ -122,17 +140,27 @@ fn optimize_candidate(
     options: &OptimizeOptions,
     compute: ComputeMode,
     queue: Option<&BatchQueue>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(&'static str, Vec<u8>, bool), String> {
+    let check = || {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            Err(CANCELLED.to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
     if input.len() as u64 > MAX_INPUT_BYTES {
         return Err("File exceeds the 256 MiB input limit".into());
     }
-    let (kind, mut bytes) = optimize_round(input, options.effort, compute, queue)?;
+    let (kind, mut bytes) = optimize_round(input, options.effort, compute, queue, cancel)?;
+    check()?;
     // Only JPEG can expose a new search here. GIF has already tried the
     // remaining LZW code sizes, WebP starts from the same verified pixels,
     // and TIFF has already tried this strip grouping and both predictors.
     // Keep the separate pass below for newly quantized lossy samples.
     if options.effort == Effort::Maximum && bytes.len() < input.len() && kind == "JPEG" {
-        let candidate = optimize_round(&bytes, Effort::Thorough, compute, queue);
+        let candidate = optimize_round(&bytes, Effort::Thorough, compute, queue, cancel);
         if let Ok((_, further)) = candidate
             && further.len() < bytes.len()
         {
@@ -140,6 +168,7 @@ fn optimize_candidate(
         }
     }
     if options.lossy {
+        check()?;
         // Give each lossy encoder the original samples and metadata. It can
         // decline when its quality or format checks do not hold on this file.
         let thorough = matches!(options.effort, Effort::Thorough | Effort::Maximum);
@@ -155,7 +184,7 @@ fn optimize_candidate(
             // candidate. This pass must keep its newly chosen samples unchanged.
             if options.effort == Effort::Maximum
                 && let Ok((_, smaller)) =
-                    optimize_round(&candidate, Effort::Maximum, compute, queue)
+                    optimize_round(&candidate, Effort::Maximum, compute, queue, cancel)
                 && smaller.len() < candidate.len()
             {
                 candidate = smaller;
@@ -173,6 +202,7 @@ fn optimize_round(
     effort: Effort,
     compute: ComputeMode,
     queue: Option<&BatchQueue>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(&'static str, Vec<u8>), String> {
     let thorough = matches!(effort, Effort::Thorough | Effort::Maximum);
     let (kind, bytes) = if input.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -183,7 +213,12 @@ fn optimize_round(
         let optimized = if effort == Effort::Balanced {
             pixminima_png::optimize_balanced_with_rows(input, Some(&select))?
         } else if effort == Effort::Maximum {
-            pixminima_png::optimize_maximum_with_rows_and_workers(input, Some(&select), &workers)?
+            pixminima_png::optimize_maximum_with_budget(
+                input,
+                Some(&select),
+                &|n, work| pool.acquire_for(n, work),
+                cancel,
+            )?
         } else {
             pixminima_png::optimize_with_rows_and_workers(input, thorough, Some(&select), &workers)?
         };

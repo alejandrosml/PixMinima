@@ -1,12 +1,12 @@
 # PixMinima 0.1.5 · Maximum
 
-[Changements du moteur](../../docs/0.1.5.md) · [Constitution du corpus](CORPUS.md) · [Contrôles par format](../README.md)
+[Changements du moteur](https://github.com/alejandrosml/PixMinima/blob/v0.1.5/docs/0.1.5.md) · [Constitution du corpus](CORPUS.md) · [Contrôles par format](../README.md)
 
-Le premier test compare les deux versions publiques signées. Le second compare la [0.1.4 locale](https://github.com/alejandrosml/PixMinima/commit/a399784171050e84b89792bc6ee1683cd8a602dc) à la 0.1.5, en mode Maximum sans perte sur CPU. Les 1 500 fichiers ont chacun une empreinte SHA-256 distincte. La 0.1.4 incorpore déjà les optimisations de la recherche JPEG et des profils ICC décrites dans les [notes de développement](../../docs/0.1.4.md). Cette référence permet d’isoler les changements intervenus ensuite. La version publique précédente était la 0.1.3.
+Le premier test compare les deux versions publiques signées. Le second compare la [0.1.4 locale](https://github.com/alejandrosml/PixMinima/commit/a399784171050e84b89792bc6ee1683cd8a602dc) à la 0.1.5, en mode Maximum sans perte sur CPU. Les 1 500 fichiers ont chacun une empreinte SHA-256 distincte. La 0.1.4 incorpore déjà les optimisations de la recherche JPEG et des profils ICC décrites dans les [notes de développement](https://github.com/alejandrosml/PixMinima/blob/v0.1.5/docs/0.1.4.md). Cette référence permet d’isoler les changements intervenus ensuite. La version publique précédente était la 0.1.3.
 
 ## Comparaison des applications signées 0.1.3 et 0.1.5
 
-Sur les 1 500 fichiers, **146 sont plus petits** avec la 0.1.5, 1 354 sont identiques octet par octet et aucun n’est plus lourd. Le gain supplémentaire atteint **11 111 octets**, soit 0,08 % du poids produit par la 0.1.3. Le temps CPU cumulé diminue de **22,07 %** sur cette campagne. Ces chiffres incluent les [changements de la 0.1.4 locale](../../docs/0.1.4.md).
+Sur les 1 500 fichiers, **146 sont plus petits** avec la 0.1.5, 1 354 sont identiques octet par octet et aucun n’est plus lourd. Le gain supplémentaire atteint **11 111 octets**, soit 0,08 % du poids produit par la 0.1.3. Le temps CPU cumulé diminue de **22,07 %** sur cette campagne. Ces chiffres incluent les [changements de la 0.1.4 locale](https://github.com/alejandrosml/PixMinima/blob/v0.1.5/docs/0.1.4.md).
 
 | Lot | Fichiers | 0.1.3 en octets | 0.1.5 en octets | Plus petits | CPU 0.1.3 (s) | CPU 0.1.5 (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

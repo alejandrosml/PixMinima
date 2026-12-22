@@ -5,6 +5,7 @@
 //! guide the estimates; memory use can change as the encoders and other apps run.
 //! A job larger than the batch budget runs on its own.
 use super::{ComputeMode, Effort, MAX_INPUT_BYTES, OptimizeOptions, Optimizer};
+use pixminima_png::PngWork;
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -16,6 +17,7 @@ const MIB: u64 = 1 << 20;
 const MAX_WORKERS: usize = 8;
 const QUANTUM: u64 = 16 * MIB;
 const GIB: u64 = 1024 * MIB;
+const CHUNK_WORKSPACE: u64 = 256 * MIB;
 
 fn budget_units(available: Option<u64>) -> u64 {
     // Leave at least half of the reported available RAM to the system and other
@@ -114,7 +116,27 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
             .div_ceil(8)
             .saturating_add(1)
             .saturating_mul(height);
+        let frames = png_frames(header);
         if raw > 128 * MIB {
+            // Only the IDAT-only Maximum path accepts these rasters. Keep
+            // at most one such file active, retaining a bounded chunk budget
+            // on machines with spare memory. Unknown layouts run alone.
+            if effort == Effort::Maximum
+                && raw <= 192 * MIB
+                && depth == 8
+                && matches!(header[25], 2 | 6)
+                && header[28] == 0
+                && frames == Some(1)
+            {
+                // This path holds no alternate pixel layouts. Account for
+                // filtered rows, verification, growing zlib buffers, pending
+                // fragments and the caller's own DEFLATE search. Each extra
+                // worker still needs its separate workspace reservation.
+                return (base + raw * 9 + CHUNK_WORKSPACE)
+                    .div_ceil(QUANTUM)
+                    .max(budget / 2 + 1)
+                    .min(budget);
+            }
             return budget;
         }
         // Includes the native raster, filter trials and a canonical RGBA
@@ -138,7 +160,6 @@ fn admission(header: &[u8], file_size: u64, effort: Effort, budget: u64) -> u64 
         // The optional scalar encoder runs after the main filter search, with
         // one attempt in flight. Reserve its scratch space only for plausible
         // static inputs. A large ancillary chunk may obscure the frame count.
-        let frames = png_frames(header);
         let lastpng = if effort == Effort::Maximum
             && file_size <= 2 * MIB
             // The encoder caps the raster without the per-row filter bytes.
@@ -242,7 +263,8 @@ fn parallelism() -> usize {
 
 // A PNG encoder has one such lease for the duration of a round. Each call
 // happens on the file worker, after its previous scoped helpers have joined.
-// Give priority to queued files. Only lend idle slots at the tail of a batch.
+// Give priority to queued files. A sole active file can also borrow idle
+// slots when none of the remaining files fits until that file is done.
 pub(crate) struct PngWorkers<'a> {
     queue: Option<&'a BatchQueue>,
     reserved: Cell<(usize, u64)>,
@@ -257,18 +279,39 @@ impl<'a> PngWorkers<'a> {
     }
 
     pub fn acquire(&self, wanted: usize, bytes: usize) -> usize {
+        self.acquire_for(wanted, PngWork::Trial(bytes))
+    }
+
+    pub fn acquire_for(&self, wanted: usize, work: PngWork) -> usize {
         let Some(queue) = self.queue else { return 1 };
         let mut p = queue.pending.lock().unwrap_or_else(|e| e.into_inner());
         let (previous, units) = self.reserved.take();
         p.helpers -= previous;
         p.available += units;
-        if wanted <= 1 || !p.bins.is_empty() || bytes > 32 << 20 {
+        if wanted <= 1 {
             return 1;
         }
-        // Per helper: fixed buffers, match cache + LZ tables for a block
-        // of at most 1 MiB, and transient raster and output copies.
-        let raw = bytes as u64;
-        let cost = (16 * MIB + 144 * raw.min(MIB) + 6 * raw).div_ceil(QUANTUM);
+        if let Some((&smallest, _)) = p.bins.first_key_value()
+            && (p.active_files != 1 || smallest <= p.available)
+        {
+            // With several files running, a peer finishing could make room
+            // for a waiting file. Keep its capacity available. If just one
+            // file fits, its synchronous helpers return before it completes.
+            return 1;
+        }
+        let cost = match work {
+            // Whole trials retain both incumbent and candidate buffers.
+            PngWork::Trial(n) if n <= 32 << 20 => {
+                let raw = n as u64;
+                16 * MIB + 144 * raw.min(MIB) + 6 * raw
+            }
+            // One dictionary, search tables and a buffered, ordered result.
+            PngWork::Chunk(n) if n <= 1 << 20 => CHUNK_WORKSPACE,
+            // One raster, filter scratch, miniz output and growth headroom.
+            PngWork::Filter(n) if n <= 128 << 20 => 32 * MIB + 6 * n as u64,
+            _ => return 1,
+        }
+        .div_ceil(QUANTUM);
         let free = queue.capacity.saturating_sub(p.active_files + p.helpers);
         let share = queue.capacity.div_ceil(p.active_files.max(1));
         let extra = (wanted.min(share) - 1)
@@ -370,6 +413,7 @@ impl BatchJob<'_> {
             options,
             compute,
             queue: Some(self.queue),
+            cancel: None,
         }
     }
 
@@ -412,6 +456,27 @@ mod tests {
         assert!(admission(&above_limit, 1024, Effort::Maximum, budget) < maximum);
         assert!(admission(&header, 1024, Effort::Thorough, budget) < maximum);
         assert!(admission(&png(72, 72, b"acTL"), 1024, Effort::Maximum, budget) < maximum);
+    }
+
+    #[test]
+    fn oversized_png_repacking_never_admits_two_together() {
+        let large = budget_units(Some(32 * GIB));
+        let medium = budget_units(Some(6 * GIB));
+        let small = budget_units(Some(4 * GIB));
+        let image = png(8000, 6000, b"IDAT");
+        let reservation = admission(&image, 40 * MIB, Effort::Maximum, large);
+        assert!(reservation > large / 2 && reservation < large);
+        let one = admission(&image, 40 * MIB, Effort::Maximum, medium);
+        assert!(one > medium / 2 && one + 3 * CHUNK_WORKSPACE / QUANTUM <= medium);
+        assert_eq!(admission(&image, 40 * MIB, Effort::Maximum, small), small);
+        assert_eq!(admission(&image, 40 * MIB, Effort::Thorough, large), large);
+        for header in [
+            png(8000, 6000, b"acTL"),
+            png(8000, 6000, b"iCCP"),
+            png(9000, 6000, b"IDAT"),
+        ] {
+            assert_eq!(admission(&header, 40 * MIB, Effort::Maximum, large), large);
+        }
     }
 
     #[test]
@@ -489,6 +554,78 @@ mod tests {
         let all = queue.pending.lock().unwrap();
         assert_eq!((all.available, all.active_files, all.helpers), (100, 0, 0));
         assert_eq!(PngWorkers::new(None).acquire(8, 4096), 1);
+    }
+
+    #[test]
+    fn a_single_admitted_file_can_share_idle_cores_without_delaying_the_queue() {
+        let queue = BatchQueue {
+            jobs: 3,
+            capacity: 8,
+            pending: Mutex::new(Pending {
+                bins: BTreeMap::from([(1, VecDeque::from([0])), (65, (1..3).collect())]),
+                available: 128,
+                active_files: 0,
+                helpers: 0,
+            }),
+            released: Condvar::new(),
+        };
+        let large = queue.next().unwrap();
+        let pool = PngWorkers::new(Some(large.queue));
+        let chunk = PngWork::Chunk(1 << 20);
+        assert_eq!(large.index(), 1);
+        assert_eq!(pool.acquire_for(8, chunk), 1); // small file fits now
+        let small = queue.next().unwrap();
+        assert_eq!(small.index(), 0);
+        assert_eq!(pool.acquire_for(8, chunk), 1); // peer still active
+        drop(small);
+        // The second 65-unit file cannot fit in 63 units. Three 16-unit
+        // helpers can be lent and returned before admission becomes possible.
+        assert_eq!(pool.acquire_for(8, chunk), 4);
+        assert_eq!(pool.acquire_for(1, chunk), 1);
+        assert_eq!(queue.pending.lock().unwrap().available, 63);
+        drop(pool);
+        drop(large);
+        let last = queue.next().unwrap();
+        assert_eq!(last.index(), 2);
+        drop(last);
+        let finished = queue.pending.lock().unwrap();
+        assert_eq!(
+            (finished.active_files, finished.helpers, finished.available),
+            (0, 0, 128)
+        );
+    }
+
+    #[test]
+    fn chunk_and_filter_grants_respect_their_own_memory_limits() {
+        let queue = BatchQueue {
+            jobs: 1,
+            capacity: 8,
+            pending: Mutex::new(Pending {
+                bins: BTreeMap::from([(1, VecDeque::from([0]))]),
+                available: 33,
+                active_files: 0,
+                helpers: 0,
+            }),
+            released: Condvar::new(),
+        };
+        let job = queue.next().unwrap();
+        let pool = PngWorkers::new(Some(job.queue));
+        // 512 MiB left. Two chunk helpers fit. Whole trials are still
+        // forbidden above 32 MiB even if a chunk of that image could fit.
+        assert_eq!(pool.acquire_for(8, PngWork::Chunk(1 << 20)), 3);
+        assert_eq!(queue.pending.lock().unwrap().available, 0);
+        assert_eq!(pool.acquire_for(8, PngWork::Trial(36 << 20)), 1);
+        assert_eq!(pool.acquire_for(4, PngWork::Filter(36 << 20)), 3);
+        assert_eq!(pool.acquire_for(4, PngWork::Filter(128 << 20)), 1);
+        assert_eq!(pool.acquire_for(8, PngWork::Chunk((1 << 20) + 1)), 1);
+        assert_eq!(pool.acquire_for(8, PngWork::Filter(usize::MAX)), 1);
+        assert_eq!(queue.pending.lock().unwrap().available, 32);
+        assert_eq!(pool.acquire_for(2, PngWork::Chunk(1 << 20)), 2);
+        drop(pool);
+        drop(job);
+        let finished = queue.pending.lock().unwrap();
+        assert_eq!(finished.available, 33);
+        assert_eq!(finished.helpers, 0);
     }
 
     #[test]

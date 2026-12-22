@@ -180,6 +180,18 @@ impl Lang {
                 "This file variant is unsupported.",
                 "Esta variante de archivo no es compatible.",
             )
+        } else if e.contains("png exceeds the 192 mib decoded scanline limit") {
+            self.pick(
+                "Les données décompressées de ce PNG dépassent la limite de 192 Mio du mode Maximum.",
+                "The decompressed PNG exceeds the 192 MiB limit in Maximum.",
+                "El PNG descomprimido supera el límite de 192 MiB con la compresión máxima.",
+            )
+        } else if e.contains("png exceeds the 128 mib decoded frame limit") {
+            self.pick(
+                "Ce PNG dépasse la limite de 128 Mio par image décompressée pour ce mode ou ce format.",
+                "This PNG exceeds the 128 MiB per decoded frame allowed for this mode or format.",
+                "El PNG supera el límite de 128 MiB por imagen descomprimida para este modo o formato.",
+            )
         } else if e.contains("limit") || e.contains("too large") || e.contains("exceed") {
             self.pick(
                 "Ce fichier dépasse la limite de traitement.",
@@ -217,6 +229,20 @@ impl Lang {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn png_limit_messages_identify_the_decoded_size_in_every_language() {
+        for language in [Lang::Fr, Lang::En, Lang::Es] {
+            let ordinary = language.error("PNG exceeds the 128 MiB decoded frame limit");
+            let large = language.error("PNG exceeds the 192 MiB decoded scanline limit in Maximum");
+            assert!(ordinary.contains("128") && ordinary.contains("PNG"));
+            assert!(large.contains("192") && large.contains("PNG"));
+            assert_ne!(
+                large,
+                language.error("File exceeds the 256 MiB input limit")
+            );
+        }
+    }
+
     #[test]
     fn percentages_round_from_the_exact_sizes_and_follow_the_ui_language() {
         assert_eq!(Lang::Fr.saved_percent(1000, 947), "5,3 %");

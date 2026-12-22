@@ -19,9 +19,12 @@
 //!
 //! - `gzip` (enabled by default): enables support for compression in the gzip format.
 //! - `zlib` (enabled by default): enables support for compression in the Zlib format.
+//! - `chunk-workers` (PixMinima): enables bounded slice compression using
+//!   scoped threads. Requires a target with the standard library but does
+//!   not switch on the `std` feature's I/O, logging or math implementations.
 //! - `std` (enabled by default): enables linking against the Rust standard library. When not enabled,
-//!   the crate is built with the `#![no_std]` attribute and can be used in any environment where
-//!   [`alloc`](https://doc.rust-lang.org/alloc/) (i.e., a memory allocator) is available. In addition,
+//!   the crate is built with the `#![no_std]` attribute. With `chunk-workers` also disabled,
+//!   [`alloc`](https://doc.rust-lang.org/alloc/) (i.e., a memory allocator) suffices. In addition,
 //!   the crate exposes minimalist versions of the `std` I/O traits it needs to function, allowing users
 //!   to implement them.
 
@@ -46,6 +49,8 @@ macro_rules! log_enabled {
 #[cfg_attr(not(feature = "std"), macro_use)]
 extern crate alloc;
 
+#[cfg(feature = "chunk-workers")]
+pub use deflate::chunks::deflate_chunks;
 pub use deflate::{BlockType, CompressResult, DeflateEncoder};
 pub use enough::{Stop, StopReason, Unstoppable};
 #[cfg(feature = "gzip")]

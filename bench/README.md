@@ -1,5 +1,7 @@
 # Reproducing the comparison
 
+For PixMinima 0.1.7, see the [signed Maximum PNG benchmarks](maximum/). The comparison with other applications below uses the original test builds and corpus.
+
 The Apple M1 Max run of 20 November 2026 includes the [per-suite medians](results/m1-max/summary.csv), [batch timings](results/m1-max/runs.csv), [per-file fidelity checks](results/m1-max/files.csv) and [machine configuration with binary hashes](results/m1-max/results.json).
 
 This harness measures size, fidelity and elapsed time separately. All commands operate on fresh working copies. The 11-image primary corpus contains eight PNGs and three JPEGs from scikit-image v0.25.2. SHA-256 hashes and the versioned download location are in [corpus.json](corpus.json). A second set of six public files and a separate generated coverage suite exercise features absent from the primary corpus. Each image retains its source licence. [scikit-image sample data](https://scikit-image.org/docs/0.25.x/api/skimage.data.html)

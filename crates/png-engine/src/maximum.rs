@@ -1,6 +1,6 @@
 //! Additional lossless searches for the opt-in maximum setting.
 use super::{
-    encode_zlib,
+    encode_zlib_with_budget,
     filters::{Samples, Strategy},
     format::Image,
     inflate, keep_if_verified, photo, regional, trials,
@@ -25,12 +25,18 @@ fn record(
     data: &[u8],
     seed: &[u8],
     samples: &Samples,
+    stop: trials::Stop<'_>,
 ) {
+    if stop.cancelled() {
+        return;
+    }
     let rows = samples.row_choices(data);
     if layouts.iter().any(|l| l.rows == rows) {
         return;
     }
-    let compressed = compress_to_vec_zlib(data, 9);
+    let Some(compressed) = rank_stream(data, 9, Some(stop)) else {
+        return;
+    };
     layouts.push(Layout {
         size: compressed.len(),
         rows,
@@ -40,15 +46,44 @@ fn record(
     keep_if_verified(best, compressed, seed, samples);
 }
 
-fn deflate_variant(data: &[u8], strategy: CompressionStrategy) -> Option<Vec<u8>> {
-    let flags = create_comp_flags_from_zip_params(9, 1, strategy as i32);
+// Keep exactly one input slice and one Finish call. Let miniz hand us each
+// output block so a pending cancellation can discard the stream promptly.
+fn deflate_checked(
+    data: &[u8],
+    level: u8,
+    strategy: CompressionStrategy,
+    stop: trials::Stop<'_>,
+) -> Option<Vec<u8>> {
+    if stop.cancelled() {
+        return None;
+    }
+    let flags = create_comp_flags_from_zip_params(i32::from(level), 1, strategy as i32);
     let mut encoder = CompressorOxide::new(flags);
     let mut output = Vec::new();
     let (status, n) = compress_to_output(&mut encoder, data, TDEFLFlush::Finish, |part| {
+        if stop.cancelled() {
+            return false;
+        }
         output.extend_from_slice(part);
         true
     });
     (status == TDEFLStatus::Done && n == data.len()).then_some(output)
+}
+
+pub(super) fn rank_stream(
+    data: &[u8],
+    level: u8,
+    stop: Option<trials::Stop<'_>>,
+) -> Option<Vec<u8>> {
+    if let Some(stop) = stop {
+        if let Some(result) = deflate_checked(data, level, CompressionStrategy::Default, stop) {
+            return Some(result);
+        }
+        if stop.cancelled() {
+            return None;
+        }
+    }
+    Some(compress_to_vec_zlib(data, level))
 }
 
 // Row and band probes only need a length. Reuse miniz's allocations, reset
@@ -254,13 +289,21 @@ fn frame(
     } else {
         14
     };
-    let enhanced = options(iterations, 10, 40, true);
+    // Both parsers use dynamic blocks. Preserve the original boundaries and
+    // split limits even when a file can use more than one core.
+    let enhanced = (options(iterations, 10, 40, true), 1024 * 1024);
+    let classic = (options(iterations, 10, 32, false), 256 * 1024);
+    let stop = workers.stop();
+    let encode = |data: &[u8], (plan, size), budget: Option<&trials::Workers<'_>>| {
+        let chunks = budget.filter(|_| still && bytes > 4 * 1024 * 1024);
+        encode_zlib_with_budget(data, plan, size, chunks)
+    };
     // The verified Thorough stream is the incumbent. On medium rasters a
     // level-8 lookahead with the classic parser can beat the neural proposal.
     // Avoid allocating its five full rasters beyond the old 4 MiB limit.
     if still
         && photo::eligible(samples, original.len())
-        && let Some(data) = std::panic::catch_unwind(|| photo::layout(samples, seed))
+        && let Some(data) = std::panic::catch_unwind(|| photo::layout(samples, seed, stop))
             .ok()
             .flatten()
     {
@@ -271,12 +314,13 @@ fn frame(
             bytes,
             workers,
             if medium { 2 } else { 1 },
-            |i, best| {
+            |i, best, budget| {
                 if i == 0 {
-                    if let Ok(stream) = encode_zlib(&data, enhanced, 1024 * 1024) {
+                    if let Ok(stream) = encode(&data, enhanced, budget) {
                         keep_if_verified(best, stream, seed, samples);
                     }
-                    if let Some(stream) = deflate_variant(&data, CompressionStrategy::RLE) {
+                    if let Some(stream) = deflate_checked(&data, 9, CompressionStrategy::RLE, stop)
+                    {
                         keep_if_verified(best, stream, seed, samples);
                     }
                 } else {
@@ -285,8 +329,7 @@ fn frame(
                         .collect();
                     let stride = samples.passes[0].bytes + 1;
                     if let Some(raw) = incremental(&fixed, stride, 8, CompressionStrategy::Default)
-                        && let Ok(stream) =
-                            encode_zlib(&raw, options(iterations, 10, 32, false), 256 * 1024)
+                        && let Ok(stream) = encode(&raw, classic, budget)
                     {
                         keep_if_verified(best, stream, seed, samples);
                     }
@@ -294,30 +337,36 @@ fn frame(
             },
         );
         if bytes > 2 * 1024 * 1024 {
+            if workers.cancelled() {
+                return best;
+            }
             // Reserve a second full parse of the seed for an unsuccessful
             // search. A verified improvement lets large images stop early.
             if best.len() == original.len()
-                && let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024)
+                && let Ok(stream) = encode(seed, enhanced, Some(workers))
             {
                 keep_if_verified(&mut best, stream, seed, samples);
             }
-            if let Some(stream) = deflate_variant(seed, CompressionStrategy::RLE) {
+            if let Some(stream) = deflate_checked(seed, 9, CompressionStrategy::RLE, stop) {
                 keep_if_verified(&mut best, stream, seed, samples);
             }
             return best;
         }
     }
+    if stop.cancelled() {
+        return best;
+    }
     let row_count = samples.passes.iter().map(|p| p.rows).sum::<usize>();
     // Store rows, not full images, for each prospective layout. Tall narrow
     // images still receive the enhanced encoding of their prior winning layout.
     if row_count > 512 * 1024 {
-        if let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024) {
+        if let Ok(stream) = encode(seed, enhanced, Some(workers)) {
             keep_if_verified(&mut best, stream, seed, samples);
         }
         return best;
     }
     let mut layouts = Vec::new();
-    record(&mut layouts, &mut best, seed, seed, samples);
+    record(&mut layouts, &mut best, seed, seed, samples, stop);
     for s in [
         Strategy::Fixed(0),
         Strategy::Fixed(1),
@@ -333,6 +382,9 @@ fn frame(
     .into_iter()
     .chain((bytes <= 2 * 1024 * 1024 && row_count <= 4096).then_some(Strategy::DeflateEstimate))
     {
+        if stop.cancelled() {
+            return best;
+        }
         // Only a native, single-frame baseline can carry over this ranking.
         // Its level-9 trial was already considered and could not improve it.
         if let Some(trial) = previous
@@ -347,7 +399,14 @@ fn frame(
                 });
             }
         } else {
-            record(&mut layouts, &mut best, &samples.filtered(s), seed, samples);
+            record(
+                &mut layouts,
+                &mut best,
+                &samples.filtered(s),
+                seed,
+                samples,
+                stop,
+            );
         }
     }
     let mut band_rows = None;
@@ -361,17 +420,17 @@ fn frame(
             (8, CompressionStrategy::Default),
         ] {
             if let Some(data) = incremental(&fixed, stride, level, mode) {
-                record(&mut layouts, &mut best, &data, seed, samples);
+                record(&mut layouts, &mut best, &data, seed, samples, stop);
             }
         }
         let entropy = global_huffman(seed, &fixed, stride);
-        record(&mut layouts, &mut best, &entropy, seed, samples);
+        record(&mut layouts, &mut best, &entropy, seed, samples, stop);
         let entropy2 = global_huffman(&entropy, &fixed, stride);
-        record(&mut layouts, &mut best, &entropy2, seed, samples);
+        record(&mut layouts, &mut best, &entropy2, seed, samples, stop);
         let forward = coordinate_sweep(seed, &fixed, stride, false);
-        record(&mut layouts, &mut best, &forward, seed, samples);
+        record(&mut layouts, &mut best, &forward, seed, samples, stop);
         let backward = coordinate_sweep(&forward, &fixed, stride, true);
-        record(&mut layouts, &mut best, &backward, seed, samples);
+        record(&mut layouts, &mut best, &backward, seed, samples, stop);
         layouts.sort_by_key(|l| l.size);
         let leaders: Vec<_> = layouts
             .iter()
@@ -386,7 +445,7 @@ fn frame(
             band_rows = Some(samples.row_choices(&mixed));
         }
         if let Some(mixed) = regional(&leaders, stride) {
-            record(&mut layouts, &mut best, &mixed, seed, samples);
+            record(&mut layouts, &mut best, &mixed, seed, samples, stop);
         }
     }
     layouts.sort_by_key(|l| l.size);
@@ -428,10 +487,10 @@ fn frame(
             }
         }
     }
-    trials::run(&mut best, bytes, workers, jobs.len(), |i, best| {
+    trials::run(&mut best, bytes, workers, jobs.len(), |i, best, budget| {
         let rows = match jobs[i] {
             Job::Seed => {
-                if let Ok(stream) = encode_zlib(seed, enhanced, 1024 * 1024) {
+                if let Ok(stream) = encode(seed, enhanced, budget) {
                     keep_if_verified(best, stream, seed, samples);
                 }
                 if miniz.len() < best.len() {
@@ -445,7 +504,7 @@ fn frame(
             return;
         };
         if matches!(jobs[i], Job::RleOnly(_)) {
-            if let Some(stream) = deflate_variant(&data, CompressionStrategy::RLE) {
+            if let Some(stream) = deflate_checked(&data, 9, CompressionStrategy::RLE, stop) {
                 keep_if_verified(best, stream, seed, samples);
             }
             return;
@@ -453,7 +512,7 @@ fn frame(
         if matches!(jobs[i], Job::Classic(_)) {
             // The upstream and enhanced parsers take different LZ77/Huffman
             // paths. Smaller chunk boundaries also change the partition search.
-            if let Ok(stream) = encode_zlib(&data, options(iterations, 10, 32, false), 256 * 1024) {
+            if let Ok(stream) = encode(&data, classic, budget) {
                 keep_if_verified(best, stream, seed, samples);
             }
             return;
@@ -463,12 +522,12 @@ fn frame(
             CompressionStrategy::RLE,
             CompressionStrategy::HuffmanOnly,
         ] {
-            if let Some(stream) = deflate_variant(&data, mode) {
+            if let Some(stream) = deflate_checked(&data, 9, mode, stop) {
                 keep_if_verified(best, stream, seed, samples);
             }
         }
         if rows != baseline_rows
-            && let Ok(stream) = encode_zlib(&data, enhanced, 1024 * 1024)
+            && let Ok(stream) = encode(&data, enhanced, budget)
         {
             keep_if_verified(best, stream, seed, samples);
         }
@@ -487,8 +546,9 @@ pub(super) fn improve(
     }
     let mut streams: Vec<Vec<u8>> = Vec::with_capacity(image.streams.len());
     let mut recent = VecDeque::<(u32, usize)>::new();
-    let still = image.streams.len() == 1 && !image.chunks.iter().any(|c| c.kind == *b"acTL");
+    let still = image.is_still();
     for (i, s) in image.streams.iter().enumerate() {
+        workers.check()?;
         let original = image.compressed(s);
         if let Some(id) = image.repeat_frame(i, &original, &mut recent) {
             streams.push(streams[id].clone());
@@ -498,6 +558,7 @@ pub(super) fn improve(
         let samples = Samples::decode(s.header, &raw, image.palette)?;
         streams.push(frame(&original, &raw, &samples, workers, previous, still));
     }
+    workers.check()?;
     let icc = super::icc::candidate(&image);
     let candidate = image.rebuild_with_profile(&streams, input.len(), icc.as_deref());
     Ok((candidate.len() < input.len()).then_some(candidate))
@@ -556,7 +617,7 @@ mod tests {
         write_chunk(&mut png, b"IEND", &[], &[]);
         let selector: &crate::RowSelector<'_> = &|_, _, rows| Some(vec![3; rows]);
         let serial = crate::optimize_with_rows(&png, true, Some(selector)).unwrap();
-        let expected = improve(&serial, &trials::serial, &[])
+        let expected = improve(&serial, &trials::SERIAL, &[])
             .unwrap()
             .unwrap_or(serial);
         let mut calls = Vec::new();

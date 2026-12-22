@@ -1,10 +1,10 @@
 # PixMinima
 
-[Français](README.fr.md) · [Project website](https://alejandrosml.github.io/PixMinima/) · [Download for Mac](https://github.com/alejandrosml/PixMinima/releases) · [Comparison](docs/comparison.en.md) · [Compression changes in 0.1.6](docs/0.1.6.md)
+[Français](README.fr.md) · [Project website](https://alejandrosml.github.io/PixMinima/) · [Download for Mac](https://github.com/alejandrosml/PixMinima/releases/latest/download/PixMinima-macOS-arm64.dmg) · [Comparison](docs/comparison.en.md) · [Compression changes in 0.1.7](docs/0.1.7.md)
 
 PixMinima is a free, local image optimizer for Apple silicon Macs running macOS 27 Golden Gate or later. Drop images or folders into the window and choose **Optimize and replace**. Each original stays in its folder under the same name. By default PixMinima verifies that the image and its supported metadata have been preserved before replacing it with a smaller file. The table shows the final **Size** and the percentage under **Savings** for every file.
 
-**Maximum 0.1.6** reuses work across JPEG scan plans and runs a new local neural network to rank the initial reversible filters for large PNG photos. The same model can suggest extra DEFLATE trials for seven other formats. [Measurements and methods](bench/photo/) · [Earlier LastPNG integration](bench/selection/)
+**Maximum 0.1.7** processed 16 large PNGs one at a time in **11 min 39 s, down from 45 min 43 s** on an M1 Max. Outputs matched the previous release byte for byte. Peak memory rose from 740 to 1,376 MiB. Noninterlaced 8-bit RGB and RGBA stills can now have up to 192 MiB of decompressed scanlines, including filter bytes. [Measurements by image](bench/maximum/) · [Photo model](bench/photo/model/) · [LastPNG integration](bench/selection/)
 
 ![The PixMinima results window in English](docs/images/pixminima-en.png)
 
@@ -22,9 +22,9 @@ On macOS, PixMinima automatically checks for stable releases. Settings let you c
 
 The engine handles PNG and APNG, JPEG, GIF, WebP, TIFF, BMP, Photoshop composites, OpenEXR, icon families, vector and layered-image containers, and several additional raster formats. It retains supported metadata, color profiles, animation controls and fully transparent pixel colors. HEIC, HEIF, AVIF and JPEG XL have container optimizations that retain the encoded image stream. The standard build accepts individual files up to 256 MiB. [Format-by-format details](docs/formats.md)
 
-Batches use parallel CPU workers. Once the file queue empties, **Thorough** and **Maximum** can use spare cores within the batch memory budget for independent PNG encoding trials. On a compatible Mac, automatic mode measures whether Metal accelerates PNG row-filter selection on the images arriving in that session. File I/O, other codecs and the DEFLATE search still use the CPU. [M1 Max measurements](bench/metal/) · [Comparative methods and raw data](bench/)
+Batches use parallel CPU workers. **Thorough** and **Maximum** can use spare cores for independent PNG trials once the file queue empties or when available memory allows just one image at a time. On a compatible Mac, automatic mode measures whether Metal accelerates PNG row-filter selection on the images arriving in that session. File I/O, other codecs and the DEFLATE search still use the CPU. [M1 Max measurements](bench/metal/) · [Comparative methods and raw data](bench/)
 
-The [Verus proof](verification/) verifies the scores and filter choice for one RGBA8 PNG row on the CPU. Run it with `scripts/verify-verus.sh`. Verus is optional for building the app. [Performance results and further work in French](bench/performance.fr.md)
+The [Verus proofs](verification/) verify CPU row scores and filter choice for RGBA8 PNG, the bounds of DEFLATE chunks and the bit arithmetic at the first stored block. Run them with `scripts/verify-verus.sh`. Verus is optional for building the app. [Performance results and further work in French](bench/performance.fr.md)
 
 ## Build and command line
 

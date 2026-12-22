@@ -40,7 +40,10 @@
   "navChanges": "Novedades",
   "changesTitle": "Novedades del motor de compresión",
   "sourceVersion": "Versión del código fuente",
-  "jpegSearch": "En el nivel Máximo, PixMinima reutiliza los cálculos comunes al comparar distintas codificaciones JPEG.",
-  "adaptivePng": "En algunas fotos PNG de gran tamaño, una red neuronal que se ejecuta en tu Mac ayuda a elegir qué filtros reversibles aplicar antes de la compresión.",
-  "lastPng": "Para algunas imágenes PNG sin animación, PixMinima también prueba una versión de LastPNG escrita en Rust seguro. Solo conserva el archivo si supera las verificaciones y ocupa menos que el mejor resultado obtenido hasta ese momento."
+  "measurements": "Ver las mediciones en el M1 Max",
+  "speedup": "3,93×",
+  "testConditions": "Aceleración al procesar 16 PNG grandes uno a uno en modo Máximo en un M1 Max. Los archivos son idénticos a los de la versión anterior. El pico de memoria pasó de 740 a 1376 MiB.",
+  "parallelPng": "En modo Máximo, PixMinima reparte la compresión de las fotos PNG grandes entre los núcleos disponibles del Mac. Después ensambla el archivo en orden y lo verifica.",
+  "batchPng": "Al procesar una carpeta, las imágenes en espera tienen prioridad. Cuando quedan pocos archivos, cada uno puede usar más núcleos si hay memoria suficiente.",
+  "largePng": "El modo Máximo también admite algunos PNG estáticos RGB y RGBA de 8 bits sin entrelazar con hasta 192 MiB de datos descomprimidos. Conserva cada byte de las filas filtradas."
 }

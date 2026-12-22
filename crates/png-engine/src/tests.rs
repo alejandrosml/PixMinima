@@ -1,6 +1,9 @@
 use super::*;
 use crate::format::{Header, MAGIC, write_chunk};
 
+mod chunks;
+mod large;
+
 fn header(w: u32, h: u32, depth: u8, color: u8, interlace: u8) -> Vec<u8> {
     let mut b = w.to_be_bytes().to_vec();
     b.extend(h.to_be_bytes());
@@ -439,7 +442,7 @@ fn color_key_reduction_preserves_transparent_colors_and_refuses_collisions() {
         let raw = inflate(&file.compressed(stream), stream.header.passes().unwrap().1).unwrap();
         let samples = Samples::decode(file.header, &raw, file.palette).unwrap();
         let reduced =
-            reduce::candidate(&file, &samples, Search::Fast.into(), &trials::serial).unwrap();
+            reduce::candidate(&file, &samples, Search::Fast.into(), &trials::SERIAL).unwrap();
         if collision || mid_alpha {
             assert!(reduced.is_none());
         } else {
@@ -843,7 +846,7 @@ fn gray_background_must_survive_depth_change_at_its_original_position() {
             let image = Image::parse(&input).unwrap();
             let data = Samples::decode(image.header, &raw, None).unwrap();
             let candidate =
-                reduce::candidate(&image, &data, Search::Fast.into(), &trials::serial).unwrap();
+                reduce::candidate(&image, &data, Search::Fast.into(), &trials::SERIAL).unwrap();
             if let Some((bits, gray)) = expected {
                 let bytes = candidate.unwrap();
                 let result = Image::parse(&bytes).unwrap();

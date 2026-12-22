@@ -83,7 +83,11 @@ pub(super) fn eligible(samples: &Samples, compressed: usize) -> bool {
 // Training strips have no preceding dictionary. Use the predicted cost for
 // the first band only. Once the parser has real context, let it choose using
 // matches in the last 32 KiB instead of charging an isolated-band cost again.
-pub(super) fn layout(samples: &Samples, seed: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn layout(
+    samples: &Samples,
+    seed: &[u8],
+    stop: super::trials::Stop<'_>,
+) -> Option<Vec<u8>> {
     use lastpng_deflate::internals::BandProbe;
     let h = samples.header;
     let width = h.width * h.channels();
@@ -98,6 +102,9 @@ pub(super) fn layout(samples: &Samples, seed: &[u8]) -> Option<Vec<u8>> {
     let mut probe = BandProbe::new();
     let mut history = Vec::new();
     for first in (0..h.height).step_by(lines) {
+        if stop.cancelled() {
+            return None;
+        }
         let n = lines.min(h.height - first);
         let mut scores = [0.; 5];
         for (kind, plane) in planes.chunks_exact_mut(lines * stride).enumerate() {
@@ -244,9 +251,10 @@ mod tests {
             let seed = s.filtered(Strategy::Fixed(0));
             assert!(!eligible(&s, s.bytes.len() / 8 - 1));
             assert!(eligible(&s, s.bytes.len() / 8));
-            let out = layout(&s, &seed).unwrap();
+            let stop = crate::trials::SERIAL.stop();
+            let out = layout(&s, &seed, stop).unwrap();
             assert_eq!(Samples::decode(header, &out, None).unwrap().bytes, s.bytes);
-            assert!(layout(&s, &seed[1..]).is_none());
+            assert!(layout(&s, &seed[1..], stop).is_none());
             s.header.interlaced = true;
             assert!(!eligible(&s, seed.len()));
         }

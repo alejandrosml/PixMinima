@@ -2,9 +2,9 @@
 
 [English](comparison.en.md) · [Utiliser PixMinima](../README.fr.md)
 
-> Les [mesures de la 0.1.6 sur de grandes photos](../bench/photo/) comparent les deux dernières versions de PixMinima. Les résultats entre logiciels ci-dessous restent ceux de la campagne initiale.
+> Le [banc de la 0.1.7](../bench/maximum/) compare la compression PNG de PixMinima à celle de la version précédente. Le comparatif entre logiciels ci-dessous date de la campagne initiale.
 
-> Ce comparatif historique précède les optimisations de la version 0.1.5. Dans un [test séparé sur 1 500 fichiers](../bench/selection/), la 0.1.5 a produit 146 fichiers plus petits que la 0.1.3 et 1 354 fichiers identiques. Le temps CPU cumulé a diminué de 22,1 % sur ce passage. Les autres logiciels n’ont pas été retestés sur ce corpus.
+> Les résultats de cette comparaison s’appliquent aux versions et au corpus testés à l’époque. Les concurrents n’ont pas été retestés sur le corpus de la 0.1.7.
 
 Sur le lot principal de onze images, PixMinima Maximum produit **1 693 165 octets**, soit **2 355 octets de moins que Chisel à effort élevé**. Il gagne sur 8 fichiers, et Chisel sur 3. Le traitement du lot prend respectivement 95,42 et 57,40 secondes. Le gain publié est le rapport entre les octets économisés et le poids total de départ.
 

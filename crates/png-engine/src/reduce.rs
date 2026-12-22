@@ -649,7 +649,7 @@ pub(super) fn indexed_candidate(
         Search::from_thorough(thorough).into(),
         None,
         None,
-        &trials::serial,
+        &trials::SERIAL,
     )?
     .stream;
     let layout = Layout {

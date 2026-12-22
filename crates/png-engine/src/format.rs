@@ -4,6 +4,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const MAX_FILE: usize = 256 * 1024 * 1024;
 const MAX_CHUNKS: usize = 100_000;
 const MAX_STREAM: usize = 128 * 1024 * 1024;
+const MAX_REPACK: usize = 192 * 1024 * 1024;
 const MAX_DECODED: usize = 256 * 1024 * 1024;
 
 const fn crc_table() -> [u32; 256] {
@@ -53,6 +54,19 @@ pub(crate) struct Pass {
 }
 
 impl Header {
+    // Repack only the existing scanlines. Never allocate alternate layouts,
+    // palettes, converted samples or a raster per worker at this size.
+    fn repack_stride(self) -> Option<usize> {
+        if self.interlaced || self.depth != 8 || !matches!(self.color, 2 | 6) {
+            return None;
+        }
+        let stride = self.width.checked_mul(self.channels())?.checked_add(1)?;
+        let bytes = stride.checked_mul(self.height)?;
+        // The caller distinguishes animations from still images before
+        // checking the applicable upper limit and reporting it to the user.
+        (MAX_STREAM < bytes).then_some(stride)
+    }
+
     pub fn channels(self) -> usize {
         match self.color {
             0 | 3 => 1,
@@ -197,7 +211,45 @@ fn sequence(data: &[u8], next: &mut usize) -> Result<(), String> {
 }
 
 impl<'a> Image<'a> {
+    // A one-frame APNG still carries animation semantics.
+    pub fn is_still(&self) -> bool {
+        self.streams.len() == 1 && !self.chunks.iter().any(|c| c.kind == *b"acTL")
+    }
+
     pub fn parse(input: &'a [u8]) -> Result<Self, String> {
+        let image = Self::parse_structure(input)?;
+        let mut total = 0;
+        for s in &image.streams {
+            total += s.header.passes()?.1;
+            if total > MAX_DECODED {
+                return Err("PNG exceeds the 256 MiB total decoded limit".into());
+            }
+        }
+        Ok(image)
+    }
+
+    // Only Maximum's IDAT-only path may use this parser. Peek at IHDR
+    // to avoid a second scan on ordinary inputs. The full parser always
+    // validates chunk boundaries, CRCs, ordering and the header first.
+    pub fn large_still(input: &'a [u8]) -> Result<Option<(Self, usize)>, String> {
+        let Some(stride) = input
+            .get(16..29)
+            .and_then(|bytes| parse_header(bytes).ok())
+            .and_then(Header::repack_stride)
+        else {
+            return Ok(None);
+        };
+        let image = Self::parse_structure(input)?;
+        if !image.is_still() || image.header.repack_stride() != Some(stride) {
+            return Err("PNG exceeds the 128 MiB decoded frame limit".into());
+        }
+        if stride > MAX_REPACK / image.header.height {
+            return Err("PNG exceeds the 192 MiB decoded scanline limit in Maximum".into());
+        }
+        Ok(Some((image, stride)))
+    }
+
+    fn parse_structure(input: &'a [u8]) -> Result<Self, String> {
         let chunks = scan(input)?;
         if chunks.first().map(|c| c.kind) != Some(*b"IHDR")
             || !chunks
@@ -391,13 +443,6 @@ impl<'a> Image<'a> {
         }
         if streams.iter().any(|s| s.chunks.is_empty()) || control.is_some_and(|n| n != controls) {
             return Err("Incomplete PNG or APNG stream".into());
-        }
-        let mut total = 0;
-        for s in &streams {
-            total += s.header.passes()?.1;
-            if total > MAX_DECODED {
-                return Err("PNG exceeds the 256 MiB total decoded limit".into());
-            }
         }
         Ok(Self {
             header,

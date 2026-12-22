@@ -1,9 +1,42 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile, readdir} from 'node:fs/promises';
 import test from 'node:test';
 import {names, preferredLanguage} from '../docs/language.mjs';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+
+// Only numeric fields, names, ISO timestamps and hashes occur in this CSV.
+// The published factor is the ratio of elapsed totals for 16 matched files.
+async function measuredPerformance() {
+  const csv = await read('../bench/maximum/results.csv');
+  const [header, ...lines] = csv.trim().split(/\r?\n/);
+  const keys = header.split(',');
+  const rows = lines.map(line => {
+    const values = line.split(',');
+    assert.equal(values.length, keys.length);
+    return Object.fromEntries(keys.map((key, i) => [key, values[i]]));
+  }).filter(r => r.split === 'validate');
+  assert.equal(rows.length, 32);
+  const [previous, current] = ['0.1.6', '0.1.7'].map(version => {
+    const cohort = rows.filter(r => r.version === version);
+    assert.equal(new Set(cohort.map(r => r.id)).size, 16);
+    assert.ok(cohort.every(r => r.status === 'verified' && Number(r.wall_ns) > 0));
+    return {
+      ns: cohort.reduce((ns, r) => ns + Number(r.wall_ns), 0),
+      peak: Math.round(Math.max(...cohort.map(r => Number(r.rss_bytes))) / 2**20),
+    };
+  });
+  for (const id of new Set(rows.map(r => r.id))) {
+    const pair = rows.filter(r => r.id === id);
+    assert.equal(pair.length, 2);
+    assert.match(pair[0].sha256_out, /^[a-f0-9]{64}$/);
+    assert.equal(pair[0].sha256_out, pair[1].sha256_out);
+  }
+  return {
+    speedup: (previous.ns / current.ns).toFixed(2) + '×',
+    peaks: [previous.peak, current.peak].map(String),
+  };
+}
 
 test('browser preferences select PixMinima languages and regional variants', () => {
   const cases = [
@@ -19,6 +52,7 @@ test('browser preferences select PixMinima languages and regional variants', () 
 
 test('each language covers the visible page, controls, screenshot and metadata', async () => {
   const html = await read('../docs/index.html');
+  const {speedup, peaks} = await measuredPerformance();
   const keys = [...html.matchAll(/data-key="([^"]+)"/g)].map(m => m[1]);
   keys.push('alt','description');
   assert.equal(names.size, 13);
@@ -26,10 +60,16 @@ test('each language covers the visible page, controls, screenshot and metadata',
     const words = JSON.parse(await read('../docs/i18n/'+tag+'.json'));
     assert.deepEqual(Object.keys(words).sort(), [...keys].sort(), tag);
     assert.ok(Object.values(words).every(s => typeof s === 'string' && s.trim()), tag);
-    assert.ok(words.jpegSearch.includes('JPEG') && words.jpegSearch.includes('PixMinima'), tag);
-    assert.doesNotMatch(words.jpegSearch + words.adaptivePng, /[%％]/, tag);
-    assert.ok(words.adaptivePng.includes('PNG') && words.adaptivePng.includes('Mac'), tag);
-    assert.ok(words.lastPng.includes('LastPNG') && words.lastPng.includes('Rust'), tag);
+    assert.ok(words.parallelPng.includes('PNG') && words.parallelPng.includes('PixMinima'), tag);
+    assert.ok(words.parallelPng.includes('Mac'), tag);
+    assert.ok(words.measurements.includes('M1 Max'), tag);
+    assert.equal(words.speedup.replace(',', '.'), speedup, tag);
+    const digits = words.testConditions.replace(/[.,\u202f]/g, '');
+    assert.ok(peaks.every(peak => digits.includes(peak)), tag);
+    assert.ok(['16', 'PNG', 'M1 Max'].every(s => words.testConditions.includes(s)), tag);
+    assert.ok(words.largePng.includes('192') && words.largePng.includes(tag === 'fr' ? 'RVBA' : 'RGBA'), tag);
+    assert.doesNotMatch(words.parallelPng + words.batchPng + words.largePng, /[%％]/, tag);
+    assert.doesNotMatch(Object.values(words).join('\n'), /\b0\.1\.\d+\b/, tag);
     assert.doesNotMatch(words.download, /\d+\.\d+\.\d+/, tag);
   }
 });
@@ -72,10 +112,20 @@ test('source notes match the workspace version and downloads follow the latest s
   assert.equal(href('data-key="navChanges"'), '#changes');
   const changes = html.match(/<section id="changes"[\s\S]*?<\/section>/)[0];
   assert.ok(changes.includes('<bdi id="source-version">' + version + '</bdi>'));
-  for (const key of ['jpegSearch', 'adaptivePng', 'lastPng']) {
+  assert.ok(html.includes('<bdi class="stable-version">' + version + '</bdi>'));
+  assert.deepEqual([...new Set(html.match(/\b\d+\.\d+\.\d+\b/g))], [version]);
+  const notes = (await readdir(new URL('../docs/', import.meta.url)))
+    .filter(name => /^\d+\.\d+\.\d+\.md$/.test(name));
+  assert.deepEqual(notes, [version + '.md']);
+  const metadata = await read('../packaging/macos/Info.plist');
+  const macVersion = metadata.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)[1];
+  assert.equal(macVersion, version);
+  for (const key of ['parallelPng', 'batchPng', 'largePng', 'speedup', 'testConditions']) {
     assert.ok(changes.includes('data-key="' + key + '"'), key);
   }
-  assert.equal(href('class="source-version"'), repo + '/tree/main');
+  assert.equal(href('class="source-version"'), repo + '/tree/v' + version);
+  assert.equal(href('class="bench-link"'), repo + '/tree/v' + version + '/bench/maximum');
+  assert.ok(html.includes('site.css?v=' + version + '"') && html.includes('site.js?v=' + version + '"'));
   assert.equal(href('data-key="source"'), repo);
   assert.equal(href('data-key="release"'), release);
   assert.equal(href('data-key="download"'), dmg);

@@ -16,8 +16,8 @@
   <meta property="og:image:width" content="1520">
   <meta property="og:image:height" content="1240">
   <link rel="icon" href="images/pixminima-icon.png">
-  <link rel="stylesheet" href="site.css">
-  <script type="module" src="site.js"></script>
+  <link rel="stylesheet" href="site.css?v=0.1.7">
+  <script type="module" src="site.js?v=0.1.7"></script>
 </head>
 <body>
 <div class="asml-rail"><a class="asml-portfolio" href="https://alejandrosml.github.io/?lang=fr#projects"><span class="asml-mark"><span aria-hidden="true">↖ </span>ASML</span><span data-key="portfolio">Tous les projets</span></a></div>
@@ -36,7 +36,7 @@
         <h1 data-key="title">Compression d’images pour Mac</h1>
         <p data-key="lead">Glissez des images ou un dossier. PixMinima cherche un fichier plus léger, le vérifie et remplace l’original au même endroit. La compression est sans perte par défaut.</p>
         <div class="actions"><a class="download" data-key="download" href="https://github.com/alejandrosml/PixMinima/releases/latest/download/PixMinima-macOS-arm64.dmg">Télécharger la version stable</a><a class="compare" id="compare" data-key="compare" href="https://github.com/alejandrosml/PixMinima/blob/main/docs/comparison.fr.md">Voir le comparatif</a></div>
-        <p class="req" data-key="requirements">Apple Silicon · macOS 27 Golden Gate ou ultérieur</p>
+        <p class="req"><bdi class="stable-version">0.1.7</bdi> · <span data-key="requirements">Apple Silicon · macOS 27 Golden Gate ou ultérieur</span></p>
         <p class="req app-language" data-key="appLanguages">L’application Mac est disponible en français, en anglais et en espagnol.</p>
       </div>
       <figure class="screen"><div class="titlebar" aria-hidden="true"><i></i><i></i><i></i><span>PixMinima</span></div><img id="screenshot" src="images/pixminima-fr.png" width="1520" height="1240" alt="La fenêtre de PixMinima présente la taille finale et le pourcentage gagné pour chaque fichier."></figure>
@@ -49,12 +49,14 @@
     <section id="changes" class="changes wrap" aria-labelledby="changes-title">
       <div>
         <h2 id="changes-title" data-key="changesTitle">Nouveautés du moteur</h2>
-        <a class="source-version" href="https://github.com/alejandrosml/PixMinima/tree/main"><span data-key="sourceVersion">Version du code source</span> <bdi id="source-version">0.1.6</bdi> <span aria-hidden="true">↗</span></a>
+        <a class="source-version" href="https://github.com/alejandrosml/PixMinima/tree/v0.1.7"><span data-key="sourceVersion">Version du code source</span> <bdi id="source-version">0.1.7</bdi> <span aria-hidden="true">↗</span></a>
+        <p class="timing"><strong data-key="speedup">3,93×</strong> <span data-key="testConditions">Accélération mesurée sur 16 grands PNG traités un par un en mode Maximum sur M1 Max. Les sorties sont identiques à celles de la version précédente. Le pic mémoire est passé de 740 à 1 376 Mio.</span></p>
       </div>
       <div>
-        <p data-key="jpegSearch">En mode Maximum, PixMinima compare plusieurs encodages JPEG en réutilisant les calculs qu’ils ont en commun.</p>
-        <p data-key="adaptivePng">Pour certaines grandes photos au format PNG, un réseau de neurones sur votre Mac aide à choisir les filtres réversibles à appliquer avant la compression.</p>
-        <p data-key="lastPng">Pour certains PNG fixes, PixMinima teste aussi une version de LastPNG écrite en Rust sûr. L’application ne conserve le fichier obtenu que s’il passe les vérifications et s’il est plus léger que le meilleur résultat précédent.</p>
+        <p data-key="parallelPng">En mode Maximum, PixMinima répartit la compression des grandes photos PNG entre les cœurs disponibles du Mac. Le fichier est réassemblé dans l’ordre puis vérifié.</p>
+        <p data-key="batchPng">Dans un dossier, les images en attente ont la priorité. Quand il reste peu de fichiers, PixMinima peut consacrer plus de cœurs à chacun selon la mémoire disponible.</p>
+        <p data-key="largePng">Maximum accepte aussi certains PNG fixes RVB et RVBA 8 bits non entrelacés jusqu’à 192 Mio de données décompressées. Il conserve alors les lignes filtrées à l’identique.</p>
+        <a class="bench-link" href="https://github.com/alejandrosml/PixMinima/tree/v0.1.7/bench/maximum"><span data-key="measurements">Voir les mesures sur M1 Max</span> <span aria-hidden="true">↗</span></a>
       </div>
     </section>
     <section id="formats" class="formats wrap" aria-labelledby="formats-title">

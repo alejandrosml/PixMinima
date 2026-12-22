@@ -40,7 +40,10 @@
   "navChanges": "新功能",
   "changesTitle": "壓縮引擎更新",
   "sourceVersion": "原始碼版本",
-  "jpegSearch": "在「最高」模式下，PixMinima 比較不同的 JPEG 編碼方式時，會重複使用先前的計算結果。",
-  "adaptivePng": "針對部分高解析度的 PNG 照片，PixMinima 會利用在你的 Mac 上執行的神經網路，協助選擇壓縮前要套用的可逆濾波器。",
-  "lastPng": "針對部分靜態 PNG 影像，PixMinima 也會試用以安全 Rust 程式碼實作的 LastPNG 版本。只有在新檔案通過驗證，且比先前最小的檔案還小時，才會採用這個結果。"
+  "measurements": "查看 M1 Max 上的測試結果",
+  "speedup": "3.93×",
+  "testConditions": "在 M1 Max 上使用「最高」模式逐張處理 16 張大型 PNG 時測得的加速倍數。輸出檔案與上一版逐位元組相同。記憶體用量峰值從 740 MiB 增至 1,376 MiB。",
+  "parallelPng": "在「最高」模式下，PixMinima 會使用 Mac 上閒置的 CPU 核心平行壓縮大型 PNG 照片，再依照原來的順序組合檔案並驗證結果。",
+  "batchPng": "處理檔案夾時，會優先處理佇列中的圖片。剩餘檔案較少時，若記憶體足夠，每個檔案就能使用更多核心。",
+  "largePng": "「最高」模式也支援部分解壓縮後資料量不超過 192 MiB 的非交錯式 8 位元 RGB 和 RGBA 靜態 PNG 圖片。套用濾波後的每一列資料均逐位元組保留。"
 }

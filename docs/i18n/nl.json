@@ -40,7 +40,10 @@
   "navChanges": "Wat is er nieuw?",
   "changesTitle": "Vernieuwingen in de compressie",
   "sourceVersion": "Versie van de broncode",
-  "jpegSearch": "Met de instelling ‘Maximaal’ hergebruikt PixMinima berekeningen bij het vergelijken van verschillende JPEG-coderingen.",
-  "adaptivePng": "Bij sommige grote PNG-foto’s helpt een neuraal netwerk op je Mac om te kiezen welke omkeerbare filters vóór de compressie worden toegepast.",
-  "lastPng": "Voor sommige PNG-afbeeldingen zonder animatie probeert PixMinima ook een versie van LastPNG die in veilige Rust-code is geschreven. PixMinima bewaart het bestand alleen als het alle controles doorstaat en kleiner is dan het beste resultaat tot dan toe."
+  "measurements": "Bekijk de metingen op de M1 Max",
+  "speedup": "3,93×",
+  "testConditions": "Zo veel sneller verwerkte de modus ‘Maximaal’ op een M1 Max 16 grote PNG’s, één voor één. De uitvoer was per byte gelijk aan die van de vorige versie. Het piekgeheugengebruik steeg van 740 naar 1.376 MiB.",
+  "parallelPng": "In de modus ‘Maximaal’ verdeelt PixMinima de compressie van grote PNG-foto’s over de beschikbare processorkernen van je Mac. Daarna voegt de app de delen in de juiste volgorde samen en controleert het bestand.",
+  "batchPng": "Bij het verwerken van een map krijgen wachtende afbeeldingen voorrang. Als er nog maar een paar bestanden over zijn, kan elk bestand meer kernen gebruiken als er voldoende geheugen is.",
+  "largePng": "‘Maximaal’ ondersteunt ook bepaalde niet-geïnterlinieerde, statische PNG-bestanden met 8-bits RGB of RGBA en tot 192 MiB aan uitgepakte gegevens. Elke byte van de gefilterde rijen blijft behouden."
 }

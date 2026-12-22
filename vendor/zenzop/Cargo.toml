@@ -46,6 +46,9 @@ repository = "https://github.com/imazen/zenzop"
 all-features = true
 
 [features]
+# PixMinima: scoped workers for the slice API, without switching the
+# streaming encoder's no_std I/O or floating-point implementation.
+chunk-workers = []
 default = [
     "gzip",
     "std",

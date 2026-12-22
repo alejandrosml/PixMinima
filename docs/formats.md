@@ -4,7 +4,7 @@ With the default lossless setting, PixMinima keeps the smallest verified candida
 
 | Family | What the engine can change | What it checks or retains |
 | --- | --- | --- |
-| PNG, APNG | Reversible row filters, DEFLATE parsing and blocks, exact sample-depth and palette reductions where compatible, repeated animation streams, [adaptive LastPNG trials for selected still images](0.1.5.md#english) | Full sample values including RGB under zero alpha, 16-bit channels, Adam7 passes, animation frame rectangles, timing and disposal. Metadata-bearing chunks constrain permissible layout changes. |
+| PNG, APNG | Reversible row filters, DEFLATE parsing and blocks, exact sample-depth and palette reductions where compatible, repeated animation streams, [adaptive LastPNG trials for selected still images](https://github.com/alejandrosml/PixMinima/blob/v0.1.5/docs/0.1.5.md#english) | Full sample values including RGB under zero alpha, 16-bit channels, Adam7 passes, animation frame rectangles, timing and disposal. Metadata-bearing chunks constrain permissible layout changes. |
 | JPEG | Huffman tables, progressive scan bands and successive refinements of existing coefficients | Visible quantized DCT blocks, quantizers, sampling geometry, components, decoded image and supported APP/COM markers. Unknown vendor, compound and signed layouts are kept. |
 | GIF | Lossless LZW re-encoding and dictionary reset choices | Each frame’s palette indices, extensions, transparency, animation timing, disposal and loop data. |
 | WebP | Lossless VP8L candidates, including lossless subframes inside an animation | Decoded RGBA for every changed frame, including RGB beneath transparency. Existing lossy VP8 image data is retained. |
@@ -25,9 +25,15 @@ With libtiff 4.7.2, `tiffcp -p contig` can fail when converting separate sample 
 
 Standalone files are identified from their contents. Directory scans select the registered extensions. The input limit is 256 MiB per file. Individual codecs also limit expanded samples, dimensions, frames, chunks or member counts. The app reports malformed or over-limit input and preserves the source. An unsupported variant with a known conservative pass-through can report zero savings.
 
-## Photo search in 0.1.6
+## Large PNG files in Maximum
 
-Maximum can share scans across progressive JPEG candidates and rank reversible filters for eligible still PNG images with a local model. The same model can suggest an additional lossless DEFLATE candidate wherever the thorough zlib encoder is used, including supported TIFF strips, PSD and PSB composites, OpenEXR blocks, SVGZ and selected ORA and KRA members. Enclosing formats can impose tighter limits. HEIC, HEIF and AVIF retain the container-only scope above. [Scope and limitations](0.1.6.md#english) · [Test cases](../bench/photo/formats/)
+The usual decoded limit is 128 MiB per frame. Maximum can also process a single noninterlaced 8-bit RGB or RGBA PNG whose filtered scanlines occupy more than 128 MiB and at most 192 MiB. Count one filter byte per row. For example, an 8160 × 6120 RGB photo occupies 149,823,720 bytes. An RGBA file of the same dimensions occupies 199,762,920 bytes.
+
+This larger path recompresses only IDAT, preserving the original row filters. It checks chunk ordering and checksums, rejects invalid filters, and requires exact equality after zlib inflation. Every non-IDAT chunk remains byte-identical. An unknown chunk that prevents safe rewriting keeps the entire validated file unchanged. Animation, including a one-frame APNG, interlacing, other pixel layouts and other efforts retain the existing limits. [Measurements](../bench/maximum/)
+
+## Local photo model
+
+Maximum can share scans across progressive JPEG candidates and rank reversible filters for eligible still PNG images with a local model. The same model can suggest an additional lossless DEFLATE candidate wherever the thorough zlib encoder is used, including supported TIFF strips, PSD and PSB composites, OpenEXR blocks, SVGZ and selected ORA and KRA members. Enclosing formats can impose tighter limits. HEIC, HEIF and AVIF retain the container-only scope above. [Scope and limitations](https://github.com/alejandrosml/PixMinima/blob/v0.1.6/docs/0.1.6.md#english) · [Test cases](../bench/photo/formats/)
 
 ## Optional lossy compression
 

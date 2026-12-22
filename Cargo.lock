@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "pixminima-core",
  "serde_json",
@@ -2543,7 +2543,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-compute"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "pollster",
  "wgpu",
@@ -2551,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-containers"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "brotli",
  "miniz_oxide 0.9.1",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "pixminima-compute",
  "pixminima-containers",
@@ -2580,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-desktop"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-extra"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "miniz_oxide 0.9.1",
  "pixminima-png",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-formats"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "image-webp",
  "jpeg-decoder",
@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-jxl"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "brotli-decompressor",
  "jixel",
@@ -2630,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "pixminima-png"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "adler2",
  "exoquant",

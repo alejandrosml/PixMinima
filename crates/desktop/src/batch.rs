@@ -348,7 +348,9 @@ pub fn process(
                         effort: options.effort,
                         lossy: options.lossy,
                     };
-                    let optimizer = lease.optimizer(profile, options.compute);
+                    let optimizer = lease
+                        .optimizer(profile, options.compute)
+                        .with_cancellation(cancel);
                     let result = match options.task {
                         Task::Optimize if options.mode == WriteMode::Overwrite => {
                             optimizer.replace_verified(source)
@@ -371,6 +373,13 @@ pub fn process(
                         ),
                     }
                     .map(|report| (report, dest.clone()));
+                    if cancel.load(Ordering::Acquire)
+                        && matches!(&result, Err(detail) if detail == pixminima_core::CANCELLED)
+                    {
+                        // Finished marks this running row as cancelled. Do
+                        // not turn a user request into a failed-file warning.
+                        break;
+                    }
                     emit(Event::File {
                         source: source.clone(),
                         result,
@@ -456,6 +465,66 @@ mod tests {
         ));
         assert_eq!(fs::read_dir(&workspace.0).unwrap().count(), 0);
     }
+    #[test]
+    #[ignore = "set PIXMINIMA_QA_LARGE_PNG to a large public PNG and run in release mode"]
+    fn cancel_active_maximum_keeps_originals_and_copies_untouched() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::time::{Duration, Instant};
+        let source = fs::read(std::env::var_os("PIXMINIMA_QA_LARGE_PNG").unwrap()).unwrap();
+        for (mode, delay) in [
+            (WriteMode::Overwrite, 500),
+            (WriteMode::Backup, 7000),
+            (WriteMode::Copies, 12000),
+        ] {
+            let workspace = Temp::new();
+            let input = workspace.0.join("test.png");
+            fs::write(&input, &source).unwrap();
+            let (tx, rx) = channel();
+            let cancel = AtomicBool::new(false);
+            let options = Options {
+                effort: Effort::Maximum,
+                lossy: false,
+                compute: ComputeMode::Cpu,
+                mode,
+                task: Task::Optimize,
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    process(
+                        std::slice::from_ref(&input),
+                        Some(&workspace.0),
+                        options,
+                        &cancel,
+                        &tx,
+                    )
+                });
+                let ready = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                let Event::Ready { destination, .. } = ready else {
+                    panic!("expected ready");
+                };
+                assert!(matches!(
+                    rx.recv_timeout(Duration::from_secs(10)),
+                    Ok(Event::Started(_))
+                ));
+                // Require a file that is still in flight at the cancellation point.
+                let in_flight = rx.recv_timeout(Duration::from_millis(delay));
+                let start = Instant::now();
+                cancel.store(true, Ordering::Release);
+                assert!(matches!(in_flight, Err(RecvTimeoutError::Timeout)));
+                assert!(matches!(
+                    rx.recv_timeout(Duration::from_secs(120)),
+                    Ok(Event::Finished { cancelled: true })
+                ));
+                println!("{mode:?} after {delay} ms, joined in {:?}", start.elapsed());
+                if let Some(folder) = destination {
+                    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+                }
+            });
+            assert_eq!(fs::read(input).unwrap(), source);
+            assert!(!workspace.0.join(".pixminima-originals").exists());
+        }
+    }
+
     #[test]
     fn replacing_and_restoring_respects_edits_and_preserves_the_original() {
         let workspace = Temp::new();

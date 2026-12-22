@@ -19,6 +19,7 @@ h1 { font-size: clamp(3.2rem,5.25vw,5.8rem); line-height: .99; letter-spacing: -
 .download:hover { background: #194aaf; }
 .compare { font-weight: 600; }
 .req { font-size: .85rem; color: var(--secondary); margin-top: 15px; line-height: 1.45; }
+.stable-version { font-weight: 650; font-variant-numeric: tabular-nums; }
 .screen { min-width: 0; border: 1px solid #c6cdd6; border-radius: 13px; overflow: hidden; background: #f3f4f6; box-shadow: 0 24px 55px -32px #24334f80; }
 .screen img { width: 100%; height: auto; display: block; }
 .titlebar { display: flex; align-items: center; position: relative; padding: 0 11px; height: 29px; gap: 5px; border-bottom: 1px solid #d8dce3; background: #e9ebee; color: #4c5260; }
@@ -36,7 +37,9 @@ h2 { font-weight: 660; line-height: 1.12; font-size: clamp(1.45rem,2.05vw,2rem);
 .changes h2 { text-wrap: balance; overflow-wrap: anywhere; }
 .changes p { max-width: 68ch; line-height: 1.57; color: var(--secondary); }
 .changes p + p { margin-top: 12px; }
-.source-version { display: inline-block; margin-top: 13px; font-size: .94rem; font-weight: 600; line-height: 1.55; }
+.changes .timing { margin-top: 24px; max-width: 39ch; font-size: .94rem; line-height: 1.5; text-wrap: pretty; }
+.timing strong { display: block; color: var(--ink); margin-bottom: 6px; font-size: clamp(2.4rem,3.8vw,3.5rem); line-height: 1.05; letter-spacing: -.055em; font-weight: 680; }
+.source-version, .bench-link { display: inline-block; margin-top: 13px; font-size: .94rem; font-weight: 600; line-height: 1.55; }
 .source-version bdi { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .install ol { margin: 0; padding-left: 1.35rem; }
 .install li { padding-left: 4px; margin-bottom: 7px; }

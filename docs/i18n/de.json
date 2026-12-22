@@ -40,7 +40,10 @@
   "navChanges": "Neuigkeiten",
   "changesTitle": "Neues zur Komprimierung",
   "sourceVersion": "Version des Quellcodes",
-  "jpegSearch": "Auf der höchsten Stufe nutzt PixMinima beim Vergleich verschiedener JPEG-Kodierungen bereits berechnete Ergebnisse erneut.",
-  "adaptivePng": "Bei manchen großen PNG-Fotos hilft ein neuronales Netz auf deinem Mac, vor der Komprimierung geeignete umkehrbare Filter auszuwählen.",
-  "lastPng": "Bei einigen nicht animierten PNG-Bildern testet PixMinima auch eine in sicherem Rust geschriebene Version von LastPNG. Die Datei wird nur übernommen, wenn sie alle Prüfungen besteht und kleiner ist als das bisher beste Ergebnis."
+  "measurements": "Messwerte auf dem M1 Max ansehen",
+  "speedup": "3,93×",
+  "testConditions": "So viel schneller lief die höchste Stufe auf einem M1 Max bei 16 großen PNGs in Einzelverarbeitung. Die Dateien waren bytegleich mit den Ergebnissen der Vorgängerversion. Der maximale Speicherbedarf stieg von 740 auf 1.376 MiB.",
+  "parallelPng": "Auf der höchsten Stufe verteilt PixMinima die Komprimierung großer PNG-Fotos auf die verfügbaren Prozessorkerne des Mac. Anschließend setzt die App die Datei in der richtigen Reihenfolge zusammen und prüft sie.",
+  "batchPng": "Bei Ordnern haben wartende Bilder Vorrang. Sind nur noch wenige Dateien übrig, kann jede davon bei ausreichend Arbeitsspeicher mehr Kerne nutzen.",
+  "largePng": "Die höchste Stufe unterstützt auch bestimmte nicht verschachtelte PNG-Einzelbilder mit 8 Bit pro RGB- oder RGBA-Kanal und bis zu 192 MiB entpackten Daten. Die gefilterten Zeilen bleiben bytegenau erhalten."
 }

@@ -1,6 +1,6 @@
 # PixMinima 0.1.6 · Grandes photos en mode Maximum
 
-[Notes de version](../../docs/0.1.6.md) · [29 travaux examinés](research.fr.md) · [Entraînement et comparaison du modèle](model/) · [Compression JPEG](jpeg/) · [Protocole des photos](corpus/) · [Sept autres formats](formats/)
+[Notes de version](https://github.com/alejandrosml/PixMinima/blob/v0.1.6/docs/0.1.6.md) · [29 travaux examinés](research.fr.md) · [Entraînement et comparaison du modèle](model/) · [Compression JPEG](jpeg/) · [Protocole des photos](corpus/) · [Sept autres formats](formats/)
 
 ## Deux très grands JPEG
 

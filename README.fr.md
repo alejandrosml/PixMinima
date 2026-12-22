@@ -1,10 +1,10 @@
 # PixMinima
 
-[English](README.md) · [Présentation du logiciel](https://alejandrosml.github.io/PixMinima/) · [Télécharger pour Mac](https://github.com/alejandrosml/PixMinima/releases) · [Comparatif](docs/comparison.fr.md) · [Nouveautés du moteur 0.1.6](docs/0.1.6.md)
+[English](README.md) · [Présentation du logiciel](https://alejandrosml.github.io/PixMinima/) · [Télécharger pour Mac](https://github.com/alejandrosml/PixMinima/releases/latest/download/PixMinima-macOS-arm64.dmg) · [Comparatif](docs/comparison.fr.md) · [Nouveautés du moteur 0.1.7](docs/0.1.7.md)
 
 PixMinima est un logiciel libre de compression d’images pour les Mac Apple Silicon sous macOS 27 Golden Gate ou ultérieur. Glisse des images ou un dossier dans la fenêtre et clique sur **Optimiser et remplacer**. Chaque image garde son nom et son emplacement. Par défaut, PixMinima vérifie que l’image et ses métadonnées prises en charge sont préservées avant de la remplacer par un fichier plus petit. Les colonnes **Taille** et **Gain** indiquent la taille finale et le pourcentage économisé pour chaque image.
 
-**Maximum 0.1.6** réutilise les calculs communs aux encodages JPEG. Un nouveau réseau de neurones local aide à choisir les premiers filtres réversibles des grandes photos PNG. Il peut aussi proposer des essais DEFLATE pour sept autres formats. [Mesures et protocole](bench/photo/) · [Intégration de LastPNG](bench/selection/)
+**Maximum 0.1.7** a traité 16 grands PNG un par un en **11 min 39 s au lieu de 45 min 43 s** sur un M1 Max. Les sorties sont identiques à celles de la version précédente. Le pic mémoire est passé de 740 à 1 376 Mio. Les PNG fixes RVB et RVBA 8 bits non entrelacés peuvent désormais atteindre 192 Mio de données décompressées, filtres compris. [Mesures par image](bench/maximum/) · [Modèle photo](bench/photo/model/) · [Intégration de LastPNG](bench/selection/)
 
 ![Résultats d’un lot dans la fenêtre française de PixMinima](docs/images/pixminima-fr.png)
 
@@ -22,9 +22,9 @@ Sur Mac, les mises à jour stables sont recherchées automatiquement. Tu peux r�
 
 PixMinima traite les PNG et APNG, JPEG, GIF, WebP, TIFF et BMP, ainsi que des composites Photoshop, des images OpenEXR, des icônes, des fichiers vectoriels et d’autres formats. Il préserve notamment les profils colorimétriques, les métadonnées prises en charge, les paramètres d’animation et les couleurs sous les pixels transparents. Pour les HEIC, HEIF, AVIF et JPEG XL, il peut alléger le conteneur en gardant intact le flux image. La limite d’entrée est de 256 Mio par fichier. [Détail par format](docs/formats.md)
 
-Le processeur traite plusieurs fichiers en parallèle. En fin de lot, les modes **Approfondie** et **Maximum** peuvent répartir les essais PNG indépendants entre les cœurs disponibles dans le budget mémoire. Sur un Mac compatible, le mode automatique mesure si Metal accélère le choix des filtres PNG pour les images du lot. Le processeur assure notamment la compression DEFLATE, la lecture et l’écriture. [Mesures sur M1 Max](bench/metal/) · [Protocole et résultats détaillés](bench/)
+Le processeur traite plusieurs fichiers en parallèle. Les modes **Approfondie** et **Maximum** peuvent aussi répartir les essais PNG entre les cœurs disponibles lorsque la file est vide ou que la mémoire ne permet de traiter qu’une image à la fois. Sur un Mac compatible, le mode automatique mesure si Metal accélère le choix des filtres PNG pour les images du lot. Le processeur assure notamment la compression DEFLATE, la lecture et l’écriture. [Mesures sur M1 Max](bench/metal/) · [Protocole et résultats détaillés](bench/)
 
-La [preuve Verus](verification/) vérifie le calcul des scores et le choix du filtre pour une ligne PNG RGBA8 sur le processeur. Elle se lance avec `scripts/verify-verus.sh` et reste facultative pour compiler. [Mesures et pistes d’accélération](bench/performance.fr.md)
+Les [preuves Verus](verification/) vérifient le calcul des scores et le choix du filtre pour une ligne PNG RGBA8 sur le processeur, les bornes des tranches DEFLATE et le calcul des bits à conserver avant un bloc non compressé. Elles se lancent avec `scripts/verify-verus.sh`. La compilation du logiciel reste indépendante de Verus. [Mesures et pistes d’accélération](bench/performance.fr.md)
 
 ## Compiler et utiliser la ligne de commande
 

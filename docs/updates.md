@@ -15,4 +15,4 @@ A future release must update the version in Cargo and the Mac bundle, sign and n
 
 The test suite checks stable-version ordering, malformed release metadata, correct platform selection and the atomic filesystem exchange. An additional macOS integration test uses a signed older application and a signed, notarized newer disk image. It installs in a temporary folder, checks rollback on a simulated launch error and rejects a repeat installation.
 
-The published 0.1.0 updater was also exercised against the public 0.1.1 release. It fetched the signed disk image from GitHub, verified it, installed it in a private test location and launched the updated app. A second check reported the installation up to date, with all seven tested preferences preserved.
+The [current release checks](verification.md#release-and-updates) used a disposable installation and the production disk image for PixMinima 0.1.7.

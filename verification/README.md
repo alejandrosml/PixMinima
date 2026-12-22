@@ -1,4 +1,6 @@
-# CPU row-filter verification
+# Verifying PNG arithmetic with Verus
+
+## Row filters on CPU
 
 [The Verus proof](filter.rs) imports [the Rust kernel used by PixMinima](../crates/compute/src/cpu/filter.rs) directly. Normal Cargo builds omit the Verus annotations. They require no extra packages.
 
@@ -9,6 +11,20 @@ For any current and previous rows of equal length from 4 to 131,072 bytes, `sele
 - Indexing stays in bounds, the first pixel uses zero left neighbors, and subsequent bytes use the same channel four bytes earlier.
 
 The proof boundary is one CPU row. The caller supplies the previous row and handles image dimensions, the initial zero row and allocation. Metal, compression, generated machine code and the choice of a scoring heuristic are outside this proof. The minimum score need not give the smallest PNG.
+
+## Parallel DEFLATE in Maximum
+
+[The second harness](chunks.rs) imports [the actual chunk arithmetic](../vendor/zenzop/src/deflate/chunks/window.rs). For any positive chunk size and any valid chunk index in nonempty input, the first byte is `index × size`. The view includes exactly the available preceding history up to the window limit. Its end meets the following chunk or the end of the input, including a final chunk of exactly the nominal size. This justifies using a 32 KiB dictionary with 1 MiB chunks.
+
+The bit writer records the end of the first stored block header in a locally encoded chunk. Given a valid cursor, `split` returns the pending low bits and the offset of the next byte boundary. It skips between zero and seven padding bits. The caller writes the pending bits and pads at the actual position in the combined stream before copying the rest.
+
+These are arithmetic properties. Worker scheduling, the recorded cursor, Huffman coding, the combined stream and cancellation are covered by tests. For an extended comparison with the sequential writer, run the following command.
+
+```sh
+cargo test --locked --release -p pixminima-png many_chunk_shapes_are_byte_identical -- --ignored
+```
+
+In disposable copies, shifting the dictionary start by one byte, keeping the partial byte in the suffix, or returning the unmasked byte each breaks a postcondition.
 
 ## Run the checks
 
@@ -26,7 +42,7 @@ scripts/verify-verus.sh
 cargo test --locked -p pixminima-compute
 ```
 
-With the pinned release the proof reports `11 verified, 0 errors` under `--no-cheating`. Cargo also checks all 16,777,216 Paeth inputs, all 65,536 byte pairs, ties, the maximum width and a separate image-level reference. A useful negative control is to change `dx <= dz` to `dx < dz` in a disposable copy. The Paeth postcondition and the tie case `(0, 3, 2)` should fail.
+With the pinned release and `--no-cheating`, Verus reports `11 verified, 0 errors` for row filters and `8 verified, 0 errors` for chunks. Cargo also checks all 16,777,216 Paeth inputs, all 65,536 byte pairs, ties, the maximum width and a separate image-level reference. A useful negative control is to change `dx <= dz` to `dx < dz` in a disposable copy. The Paeth postcondition and the tie case `(0, 3, 2)` should fail.
 
 ## Compare CPU timings
 

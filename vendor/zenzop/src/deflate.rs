@@ -6,6 +6,9 @@ use log::{debug, log_enabled};
 
 use enough::Stop;
 
+#[cfg(feature = "chunk-workers")]
+pub(crate) mod chunks;
+
 use crate::{
     Error, Options, Write,
     blocksplitter::{blocksplit, blocksplit_lz77},
@@ -1924,6 +1927,12 @@ fn add_non_compressed_block<W: Write>(
         bitwise_writer.add_bit(0)?;
         bitwise_writer.add_bit(0)?;
 
+        // A chunk may be joined after a different number of pending bits.
+        // Record even a zero-length alignment before the first stored LEN.
+        #[cfg(feature = "chunk-workers")]
+        bitwise_writer
+            .first_alignment
+            .get_or_insert((bitwise_writer.len, bitwise_writer.bp));
         bitwise_writer.finish_partial_bits()?;
 
         bitwise_writer.add_byte((blocksize % 256) as u8)?;
@@ -1938,6 +1947,8 @@ fn add_non_compressed_block<W: Write>(
 }
 
 struct BitwiseWriter<W> {
+    #[cfg(feature = "chunk-workers")]
+    first_alignment: Option<(usize, u32)>,
     buf: u64,
     bp: u32,
     len: usize,
@@ -1947,6 +1958,8 @@ struct BitwiseWriter<W> {
 impl<W: Write> BitwiseWriter<W> {
     const fn new(out: W) -> Self {
         Self {
+            #[cfg(feature = "chunk-workers")]
+            first_alignment: None,
             buf: 0,
             bp: 0,
             len: 0,
